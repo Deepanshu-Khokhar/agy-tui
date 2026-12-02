@@ -16,11 +16,16 @@ you ──keys──▶ agy-tui (Bun + OpenTUI + Solid) ──JSON-RPC/stdio─�
 
 ```bash
 bun install
-bun src/index.tsx            # new session in the current folder
-bun src/index.tsx -c         # continue the latest session for this folder
-bun src/index.tsx -r <id>    # resume a session by id
-bun src/index.tsx --theme catppuccin
+bun run build                # writes the single binary dist/agy-tui
+dist/agy-tui                 # new session in the current folder
+dist/agy-tui -c              # continue the latest session for this folder
+dist/agy-tui -r <id>         # resume a session by id
+dist/agy-tui --theme catppuccin
 ```
+
+`bun src/index.tsx` works only from this folder, because Bun reads the
+Solid JSX preload from `bunfig.toml` in the current directory. Use the
+built binary everywhere else (for example, link it as `~/.local/bin/agy-tui`).
 
 agy must be on `PATH` and logged in (`agy` once interactively, or `agy acp --login`).
 
