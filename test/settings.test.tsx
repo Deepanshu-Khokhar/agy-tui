@@ -171,3 +171,16 @@ test("sidebar context bar fills in a visible color", async () => {
   expect(fgAt(lines[row].lastIndexOf("█"))).not.toEqual(fgAt(lines[row].indexOf("░")))
   expect(frame).toContain("50K / 100K (50%)")
 })
+
+test("settings footer stays inside the panel", async () => {
+  for (const [width, height] of [[120, 36], [80, 24]] as const) {
+    const { t } = await setup(width, height)
+    await t.mockInput.pressKey("s", { ctrl: true })
+    await t.renderOnce()
+    const lines = t.captureCharFrame().split("\n")
+    const footer = lines.findIndex(line => line.includes("enter apply"))
+    expect(footer).toBeGreaterThan(-1)
+    expect(lines[footer]).not.toContain("╰")
+    expect(lines.slice(footer + 1).some(line => line.includes("╰"))).toBe(true)
+  }
+})

@@ -313,7 +313,8 @@ export function SettingsDialog(props: {
 
   const panelWidth = () => Math.min(96, Math.max(56, Math.round(dimensions().width * 0.9)))
   const panelHeight = () => Math.min(30, Math.max(16, Math.round(dimensions().height * 0.8)))
-  const listHeight = () => Math.max(3, panelHeight() - 9)
+  // Rows the list gets: the panel minus border, padding, title, tabs, spacers, footer and notes.
+  const listHeight = () => Math.max(3, panelHeight() - 13)
   const borderColor = () => mix(theme().border, theme().borderActive, easeOutCubic(entrance()))
 
   const slideProgress = () => {
@@ -415,7 +416,8 @@ export function SettingsDialog(props: {
           <scrollbox
             ref={list}
             flexGrow={1}
-            height={listHeight()}
+            flexShrink={1}
+            minHeight={3}
             verticalScrollbarOptions={{ visible: false }}
             horizontalScrollbarOptions={{ visible: false }}
           >
