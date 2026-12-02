@@ -6,9 +6,11 @@ import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { ToolCallUpdate, ToolKind, ToolStatus } from "../../acp/types"
 import type { Session } from "../../state/session"
 import type { TranscriptItem } from "../../state/store"
+import type { TurnStats } from "../../state/turn-stats"
 import { SPINNERS, mix, spinner, useFrame } from "../anim"
 import { modeColor } from "../StatusBar"
 import { theme, type ColorToken, type Theme } from "../theme"
+import { formatDuration, formatTurnNumber } from "../turn-format"
 import { unifiedDiff } from "./diff"
 import {
   cleanCommandOutput,
@@ -316,6 +318,25 @@ function NoticeBlock(props: { item: NoticeItem }) {
   )
 }
 
+/** Keep each label with its number when the column narrows. All rates are per turn. */
+function TurnFooter(props: { stats: TurnStats }) {
+  const parts = createMemo(() => {
+    const s = props.stats
+    return [
+      `Turn ${formatDuration(s.durationMs)}`,
+      ...(s.firstTextMs !== null ? [`first text ${formatDuration(s.firstTextMs)}`] : []),
+      ...(s.usage?.outputTokens != null ? [`${formatTurnNumber(s.usage.outputTokens)} out`] : []),
+      ...(s.outputPerSecond !== null ? [`${formatTurnNumber(s.outputPerSecond)} tok/s avg`] : []),
+      s.cacheHitPercent !== null ? `${formatTurnNumber(s.cacheHitPercent)}% cache hit` : "cache hit n/a",
+    ]
+  })
+  return (
+    <box flexDirection="row" flexWrap="wrap" columnGap={2}>
+      <For each={parts()}>{part => <text fg={theme().muted} wrapMode="word">{part}</text>}</For>
+    </box>
+  )
+}
+
 function TranscriptItemView(props: {
   item: Exclude<Item, { kind: "user" }>
   last: boolean
@@ -340,6 +361,8 @@ function TranscriptItemView(props: {
       return <PlanBlock item={props.item} />
     case "notice":
       return <NoticeBlock item={props.item} />
+    case "turn_stats":
+      return <TurnFooter stats={props.item.stats} />
   }
 }
 
@@ -352,7 +375,7 @@ export function Transcript(props: { session: Session; width?: number }) {
   const color = () => modeColor(props.session.configValue("mode"))
 
   return (
-    <scrollbox minHeight={0} flexGrow={1} scrollX={false} stickyScroll stickyStart="bottom"
+    <scrollbox width="100%" minHeight={0} flexGrow={1} scrollX={false} stickyScroll stickyStart="bottom"
       verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme().border, backgroundColor: theme().bg } }}>
       <box flexDirection="column" gap={1}>
         <For each={items()}>

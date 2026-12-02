@@ -1,16 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSession } from "../src/state/session"
 import { App } from "../src/ui/App"
+import { resetPrefs } from "../src/ui/prefs"
 import { fakeAgent } from "./fake-agent"
 
 const cleanups: (() => void)[] = []
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
+  resetPrefs()
 })
 
 async function setup(options: { isolatedHome?: boolean; noSessionList?: boolean } = {}) {
@@ -108,6 +110,11 @@ test("permission dialog shows the tool call and reject resolves the request", as
   expect(frame).toContain("Permission required")
   expect(frame).toContain("rm -rf build")
 
+  for (const key of ["r", "f"]) await t.mockInput.pressKey(key, { ctrl: true })
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("Permission required")
+  expect(t.captureCharFrame()).not.toMatch(/Prompt history|Workspace files/)
+
   await t.mockInput.pressKey("d")
   const outcome = await pending
   expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
@@ -153,6 +160,10 @@ test("Ctrl+L can resume a workspace session, then Ctrl+N returns to a fresh comp
   expect(t.captureCharFrame()).not.toContain("A previous request")
   expect(t.captureCharFrame()).not.toContain("old draft")
   expect(t.captureCharFrame()).toContain("Ask anything")
+  await t.mockInput.pressKey("r", { ctrl: true })
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("No prompts in this conversation yet")
+  expect(t.captureCharFrame()).not.toContain("A previous request")
 })
 
 test("Ctrl+L explains when session history is unavailable", async () => {
@@ -170,4 +181,145 @@ test("clicking the session rail can resume or start a conversation", async () =>
   await t.waitFor(() => session.state.sessionId === "fake-session-2")
   await t.renderOnce()
   expect(t.captureCharFrame()).toContain("Ask anything")
+})
+
+test("hiding either panel gives its actual columns to the editor and rendered reply, without losing the draft", async () => {
+  const { session, t } = await setup()
+  t.resize(168, 38)
+  session.addUser("Review this text")
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "reply ".repeat(70) } })
+  await t.mockInput.typeText("unfinished draft")
+  await t.renderOnce()
+  const editor = t.renderer.currentFocusedRenderable!
+  const read = () => {
+    const line = t.captureCharFrame().split("\n").find(line => line.includes("reply reply"))!
+    return { width: editor.width, x: editor.x, textWidth: line.trim().split(/\s{2,}/).find(part => part.includes("reply reply"))!.length }
+  }
+  const hide = async (label: "Sessions" | "Context") => {
+    const rows = t.captureCharFrame().split("\n")
+    const row = rows.findIndex(line => line.includes(label) && line.includes("hide", line.indexOf(label)))
+    await t.mockMouse.click(rows[row].indexOf("hide", rows[row].indexOf(label)) + 1, row)
+    await t.renderOnce()
+  }
+  const both = read()
+  await hide("Sessions")
+  const rightOnly = read()
+  expect(rightOnly.width - both.width).toBe(25)
+  expect(rightOnly.x).toBe(both.x - 25)
+  expect(rightOnly.textWidth - both.textWidth).toBeGreaterThanOrEqual(18)
+  await hide("Context")
+  const full = read()
+  expect(full.width - rightOnly.width).toBe(38)
+  expect(full.width).toBeGreaterThanOrEqual(158)
+  expect(full.textWidth).toBeGreaterThanOrEqual(150)
+  expect(t.captureCharFrame()).toContain("unfinished draft")
+  await clickText(t, "+ sessions")
+  await t.renderOnce()
+  expect(read().width).toBe(full.width - 25)
+  await clickText(t, "+ context")
+  await t.renderOnce()
+  expect(read()).toEqual(both)
+  expect(t.renderer.currentFocusedRenderable).toBe(editor)
+})
+
+test("Ctrl+B takes the home composer out of its centered width cap and restores it", async () => {
+  const { t } = await setup()
+  t.resize(168, 38)
+  await t.renderOnce()
+  const editor = t.renderer.currentFocusedRenderable!
+  const before = editor.width
+  expect(before).toBeLessThan(80)
+  await t.mockInput.typeText("draft")
+  await t.mockInput.pressKey("b", { ctrl: true })
+  await t.renderOnce()
+  expect(editor.width).toBeGreaterThanOrEqual(158)
+  expect(editor.x).toBeLessThan(7)
+  expect(t.captureCharFrame()).not.toContain("+ New session")
+  expect(t.captureCharFrame()).toContain("+ sessions")
+  await t.mockInput.pressKey("b", { ctrl: true })
+  await t.renderOnce()
+  expect(editor.width).toBe(before)
+  expect(t.captureCharFrame()).toContain("draft")
+  expect(t.captureCharFrame()).toContain("+ New session")
+})
+
+test("Ctrl+R restores a whole prior prompt, including a resumed multiline prompt, without sending", async () => {
+  const { fake, session, t } = await setup()
+  await session.actions.load("saved-session")
+  session.addUser("check dependencies\nthen run tests")
+  await t.mockInput.typeText("existing draft")
+  await t.mockInput.pressKey("r", { ctrl: true })
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("Prompt history")
+  await t.mockInput.pressEscape()
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("existing draft")
+  await t.mockInput.pressKey("r", { ctrl: true })
+  await t.mockInput.typeText("then run")
+  await t.renderOnce()
+  expect(t.captureCharFrame()).not.toContain("▸ A previous request")
+  await t.mockInput.pressEnter()
+  await t.renderOnce()
+  expect(t.captureCharFrame()).not.toContain("Prompt history")
+  expect(fake.sent.some(m => m.method === "session/prompt")).toBe(false)
+  await t.mockInput.pressEnter()
+  expect(fake.sent.find(m => m.method === "session/prompt")?.params.prompt)
+    .toEqual([{ type: "text", text: "check dependencies\nthen run tests" }])
+})
+
+test("Ctrl+F inserts a quoted relative path at the cursor, not a file attachment", async () => {
+  const { fake, session, t } = await setup({ isolatedHome: true })
+  writeFileSync(join(session.state.cwd, "design notes.md"), "private file contents")
+  await t.mockInput.typeText("review later")
+  for (let i = 0; i < 5; i++) await t.mockInput.pressArrow("left")
+  await t.mockInput.pressKey("f", { ctrl: true })
+  // The renderer can be idle while the filesystem scan is still running.
+  for (let i = 0; i < 150 && !t.captureCharFrame().includes("design notes.md"); i++) {
+    await Bun.sleep(5)
+    await t.renderOnce()
+  }
+  expect(t.captureCharFrame()).toContain("Workspace files")
+  expect(t.captureCharFrame()).toContain("design notes.md")
+  await t.mockInput.pressEnter()
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain('review "design notes.md" later')
+  expect(fake.sent.some(m => m.method === "session/prompt")).toBe(false)
+  await t.mockInput.pressEnter()
+  expect(fake.sent.find(m => m.method === "session/prompt")?.params.prompt)
+    .toEqual([{ type: "text", text: 'review "design notes.md" later' }])
+})
+
+test("choosing a history entry by mouse leaves the original draft one undo away", async () => {
+  const { fake, session, t } = await setup()
+  session.addUser("earlier prompt")
+  await t.mockInput.typeText("unfinished draft")
+  await t.mockInput.pressKey("r", { ctrl: true })
+  await clickText(t, "▸ earlier prompt")
+  await t.renderOnce()
+  expect(t.captureCharFrame()).not.toContain("Prompt history")
+  expect(t.captureCharFrame()).not.toContain("unfinished draft")
+  await t.mockInput.pressKey("-", { ctrl: true })
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("unfinished draft")
+  expect(fake.sent.some(m => m.method === "session/prompt")).toBe(false)
+})
+
+test("repeated Up/Down traverses history and leaves a new multiline draft alone", async () => {
+  const { fake, session, t } = await setup()
+  for (const value of ["first", "second"]) {
+    await t.mockInput.typeText(value)
+    await t.mockInput.pressEnter()
+    await t.waitFor(() => session.state.status === "ready")
+  }
+  await t.mockInput.pressArrow("up")
+  await t.mockInput.pressArrow("up")
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.typeText("line 1")
+  await t.mockInput.pressEnter({ shift: true })
+  await t.mockInput.typeText("line 2")
+  await t.mockInput.pressArrow("up")
+  await t.mockInput.pressEnter()
+  expect(fake.sent.filter(m => m.method === "session/prompt").at(-1)?.params.prompt)
+    .toEqual([{ type: "text", text: "line 1\nline 2" }])
 })

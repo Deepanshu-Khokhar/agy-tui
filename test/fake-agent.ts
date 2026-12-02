@@ -15,6 +15,7 @@ export function fakeAgent(fixture = "edit-and-shell.ndjson", options: { failNewA
   const msgs = loadFixture(fixture)
   const updates = msgs.filter(m => m.method === "session/update").map(m => m.params.update)
   const config = msgs.find(m => m.result?.configOptions)?.result.configOptions ?? []
+  const promptResult = msgs.find(m => m.result?.stopReason)?.result ?? { stopReason: "end_turn" }
   const sent: any[] = []
   let lineCb: (l: string) => void = () => {}
   const emit = (o: object) => queueMicrotask(() => lineCb(JSON.stringify(o)))
@@ -64,7 +65,7 @@ export function fakeAgent(fixture = "edit-and-shell.ndjson", options: { failNewA
           })
         case "session/prompt":
           for (const u of updates) update(m.params.sessionId, u)
-          return queueMicrotask(() => reply({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }))
+          return queueMicrotask(() => reply(promptResult))
         case "session/cancel":
           return
         default:

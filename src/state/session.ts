@@ -3,18 +3,32 @@ import { AcpClient, spawnAgy, type Transport } from "../acp/client"
 import type { PermissionOutcome, SessionUpdate } from "../acp/types"
 import { batch } from "solid-js"
 import { createAppStore } from "./store"
+import { monotonicClock, turnStats, type Clock } from "./turn-stats"
 
-export function createSession(cwd: string, transport: Transport = spawnAgy()) {
+export function createSession(cwd: string, transport: Transport = spawnAgy(), options: { now?: Clock } = {}) {
+  const now = options.now ?? monotonicClock
   const store = createAppStore(cwd)
   const { state, setState } = store
   // ACP can replay notifications before the session/load reply (and emit updates
   // just as session/new returns). Keep them separate until the switch succeeds.
   let incoming: Map<string, SessionUpdate[]> | undefined
+  // The live reply being measured. Set only by send(); replay during load never sees it.
+  let turn: { sessionId: string; dispatched: number; firstText: number | null } | undefined
 
   const client = new AcpClient(transport, {
     onUpdate: (sid, update) => {
-      if (sid === state.sessionId) store.applyUpdate(update)
-      else if (incoming) {
+      if (sid === state.sessionId) {
+        if (
+          turn?.sessionId === sid &&
+          turn.firstText === null &&
+          update.sessionUpdate === "agent_message_chunk" &&
+          update.content.type === "text" &&
+          update.content.text.length > 0
+        ) {
+          turn.firstText = now() - turn.dispatched
+        }
+        store.applyUpdate(update)
+      } else if (incoming) {
         const updates = incoming.get(sid)
         if (updates) updates.push(update)
         else incoming.set(sid, [update])
@@ -33,7 +47,10 @@ export function createSession(cwd: string, transport: Transport = spawnAgy()) {
         })
       })
     },
-    onExit: (code, tail) => setState({ status: "error", error: `agy exited with code ${code}. ${tail.trim()}` }),
+    onExit: (code, tail) => {
+      const reason = code == null ? "" : ` (code ${code})`
+      setState({ status: "error", error: `ACP process exited${reason}. ${tail.trim()}`.trim() })
+    },
   })
 
   const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -74,6 +91,7 @@ export function createSession(cwd: string, transport: Transport = spawnAgy()) {
 
   const actions = {
     async start(resumeId?: string) {
+      if (disconnected()) return // The launcher can exit while the terminal is mounting.
       try {
         const info = await client.initialize()
         setState({
@@ -83,7 +101,7 @@ export function createSession(cwd: string, transport: Transport = spawnAgy()) {
         if (resumeId) await actions.load(resumeId)
         else await actions.newSession()
       } catch (e) {
-        setState({ status: "error", error: errorMessage(e) })
+        if (!disconnected()) setState({ status: "error", error: errorMessage(e) })
       }
     },
 
@@ -98,18 +116,26 @@ export function createSession(cwd: string, transport: Transport = spawnAgy()) {
 
     async send(text: string) {
       if (state.status !== "ready" || state.permission || !state.sessionId || !text.trim()) return
+      const sessionId = state.sessionId
       store.addUser(text)
       setState("status", "busy")
+      const current = (turn = { sessionId, dispatched: now(), firstText: null })
       try {
-        const res = await client.prompt(state.sessionId, [{ type: "text", text }])
-        if (disconnected()) return
-        setState({ status: "ready", lastUsage: res.usage ?? null })
-        if (res.stopReason !== "end_turn") store.addNotice(`Stopped: ${res.stopReason}`)
+        const res = await client.prompt(sessionId, [{ type: "text", text }])
+        if (disconnected() || state.sessionId !== sessionId) return
+        const stats = turnStats(now() - current.dispatched, res.usage, current.firstText)
+        batch(() => {
+          store.addTurnStats(stats)
+          if (res.stopReason !== "end_turn") store.addNotice(`Stopped: ${res.stopReason}`)
+          setState({ status: "ready", lastUsage: stats.usage ?? null })
+        })
       } catch (e) {
-        if (!disconnected()) {
+        if (!disconnected() && state.sessionId === sessionId) {
           store.addNotice(errorMessage(e), "error")
           setState("status", "ready")
         }
+      } finally {
+        if (turn === current) turn = undefined
       }
     },
 
@@ -134,7 +160,7 @@ export function createSession(cwd: string, transport: Transport = spawnAgy()) {
     },
 
     quit() {
-      client.close()
+      return client.close()
     },
   }
 

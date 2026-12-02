@@ -1,14 +1,15 @@
 // The same composer is centered at home and docked below the conversation.
-import { Show, createEffect, createMemo, createSignal, on } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { SessionSummary } from "../acp/types"
 import type { Session } from "../state/session"
+import { listWorkspaceFiles } from "../workspace-files"
 import { commandLabel, localCommands } from "./commands"
 import type { ConfigId } from "./config"
 import { BootScreen, Home } from "./Home"
 import { Prompt } from "./Prompt"
-import { shellLayout } from "./layout"
+import { CONTEXT_MIN_COLUMNS, PANELS_MIN_ROWS, SESSIONS_MIN_COLUMNS, shellLayout } from "./layout"
 import { SessionRail } from "./SessionRail"
 import { Sidebar } from "./Sidebar"
 import { StatusBar } from "./StatusBar"
@@ -18,15 +19,16 @@ import { PermissionDialog } from "./dialogs/PermissionDialog"
 import { SelectDialog, type SelectItem } from "./dialogs/SelectDialog"
 import { SettingsDialog, type SettingsTab } from "./dialogs/SettingsDialog"
 import { MODE_ORDER, THOUGHT_ORDER, cycle, isCtrl, isEscape, isPress } from "./keys"
-import { animations, setAnimations, setSidebar, sidebar } from "./prefs"
+import { animations, contextPanel, sessionPanel, setAnimations, setContextPanel, setSessionPanel, setSidebar, sidebar } from "./prefs"
 import { theme } from "./theme"
 
-type DialogKind = "palette" | "sessions" | "settings" | "agents" | "add-agent"
+type DialogKind = "palette" | "sessions" | "settings" | "agents" | "add-agent" | "history" | "files"
 
 interface DialogState {
   seq: number
   kind: DialogKind
   sessions?: SessionSummary[]
+  files?: Awaited<ReturnType<typeof listWorkspaceFiles>>
   error?: string
   tab?: SettingsTab
 }
@@ -51,17 +53,21 @@ const relativeTime = (iso: string | undefined): string => {
   return new Date(time).toLocaleDateString()
 }
 
-export function App(props: { session: Session; agent?: string; onQuit?: () => void }) {
+export function App(props: { session: Session; agent?: string; viaBili?: boolean; onQuit?: () => void }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const state = () => props.session.state
   const inSession = createMemo(() => state().items.length > 0)
-  const layout = createMemo(() => shellLayout(dimensions().width, dimensions().height, inSession(), sidebar()))
+  const layout = createMemo(() => shellLayout(dimensions().width, dimensions().height, inSession(), sessionPanel(), contextPanel()))
   const railVisible = createMemo(() => layout().left > 0)
 
   const [text, setText] = createSignal("")
-  const [history, setHistory] = createSignal<string[]>([])
-  const [historyIndex, setHistoryIndex] = createSignal(-1)
+  // The transcript is the source of truth, including ACP's replay on resume.
+  // No second on-disk copy of prompts, and no leakage between conversations.
+  const history = createMemo(() => [...new Set(state().items.flatMap(item =>
+    item.kind === "user" && item.text.trim() ? [item.text] : [],
+  ).reverse())])
+  let historyIndex = -1
   const [dialog, setDialog] = createSignal<DialogState | null>(null)
   const [sessions, setSessions] = createSignal<SessionSummary[]>([])
   const blocked = () => !!dialog() || !!state().permission
@@ -87,27 +93,52 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
     if (visible && id && state().supportsSessionList) void refreshSessions().catch(() => {})
   }))
 
+  createEffect(on(() => dialog()?.seq, () => {
+    const current = dialog()
+    if (!current || current.kind !== "files") return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void listWorkspaceFiles(state().cwd, controller.signal).then(files => {
+      if (!controller.signal.aborted && dialog()?.seq === current.seq) setDialog({ ...current, files })
+    }, error => {
+      if (!controller.signal.aborted && dialog()?.seq === current.seq) {
+        setDialog({ ...current, error: error instanceof Error ? error.message : String(error) })
+      }
+    })
+  }))
+
   const quit = () => {
     if (props.onQuit) {
       props.onQuit()
       return
     }
-    props.session.actions.quit()
     renderer.destroy()
-    process.exit(0)
   }
 
   const clearPrompt = () => {
     prompt?.clear()
     setText("")
-    setHistoryIndex(-1)
+    historyIndex = -1
   }
 
   const insertPrompt = (value: string) => {
-    prompt?.setText(value)
+    prompt?.replaceText(value) // Keep the unsent draft in the editor's undo stack.
+    prompt?.gotoBufferEnd()
     prompt?.focus()
     setText(value)
-    setHistoryIndex(-1)
+    historyIndex = -1
+  }
+
+  const insertPath = (path: string) => {
+    if (!prompt) return
+    const value = prompt.plainText
+    const index = prompt.editBuffer.cellOffsetToStringIndex(prompt.cursorOffset)
+    const before = /\S$/.test(value.slice(0, index)) ? " " : ""
+    const after = /^\S/.test(value.slice(index)) ? " " : ""
+    const reference = /[\s"\\]/u.test(path) ? JSON.stringify(path) : path
+    prompt.insertText(before + reference + after)
+    prompt.focus()
+    historyIndex = -1
   }
 
   const open = (kind: DialogKind, tab?: SettingsTab): DialogState => {
@@ -177,6 +208,10 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
     switch (current.kind) {
       case "palette":
         return commandItems()
+      case "history":
+        return history().map((value, i) => ({ id: String(i), label: value.replace(/\s+/g, " ") }))
+      case "files":
+        return (current.files?.paths ?? []).map(path => ({ id: path, label: path }))
       case "sessions":
         return (current.sessions ?? []).map(summary => ({
           id: SESSION_PREFIX + summary.sessionId,
@@ -195,6 +230,10 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
         return "Commands"
       case "sessions":
         return "Sessions"
+      case "history":
+        return "Prompt history"
+      case "files":
+        return "Workspace files"
       default:
         return "Select"
     }
@@ -206,6 +245,10 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
         return "Filter commands…"
       case "sessions":
         return "Filter sessions…"
+      case "history":
+        return "Find a previous prompt…"
+      case "files":
+        return "Find a file by path…"
       default:
         return "Filter…"
     }
@@ -219,6 +262,10 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
         return
       case "sessions":
         void openSessions()
+        return
+      case "history":
+      case "files":
+        if (canSwitch()) open(name)
         return
       case "custom-agents":
         openAgents()
@@ -242,6 +289,12 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
       case "sidebar":
         setSidebar(!sidebar())
         return
+      case "sessions-panel":
+        setSessionPanel(!sessionPanel())
+        return
+      case "context-panel":
+        setContextPanel(!contextPanel())
+        return
       case "clear":
         if (state().status === "ready") props.session.clearTranscript()
         return
@@ -256,6 +309,7 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
     if (!current || state().permission) return
 
     if (current.kind === "palette") {
+      if (prompt?.plainText === "/") clearPrompt()
       if (item.id.startsWith(LOCAL_PREFIX)) {
         runLocal(item.id.slice(LOCAL_PREFIX.length))
       } else if (item.id.startsWith(AGY_PREFIX)) {
@@ -266,7 +320,12 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
     }
 
     setDialog(null)
-    if (current.kind === "sessions" && item.id.startsWith(SESSION_PREFIX)) {
+    if (current.kind === "history") {
+      const value = history()[Number(item.id)]
+      if (value !== undefined) insertPrompt(value)
+    } else if (current.kind === "files") {
+      insertPath(item.id)
+    } else if (current.kind === "sessions" && item.id.startsWith(SESSION_PREFIX)) {
       void loadSession(item.id.slice(SESSION_PREFIX.length))
     }
   }
@@ -278,30 +337,21 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
       runLocal(command.name)
       return true
     }
-    setHistory(items => [...items, value])
-    setHistoryIndex(-1)
+    historyIndex = -1
     setText("")
     void props.session.actions.send(value)
     return true
   }
 
-  const recall = (direction: -1 | 1): string | undefined => {
+  const recall = (direction: -1 | 1, draft: string): string | undefined => {
     const items = history()
-    if (items.length === 0) return undefined
-    const index = historyIndex()
-    if (direction < 0) {
-      const next = index === -1 ? items.length - 1 : Math.max(0, index - 1)
-      setHistoryIndex(next)
-      return items[next]
+    if (!items.length || (draft !== "" && draft !== items[historyIndex])) {
+      historyIndex = -1
+      return undefined
     }
-    if (index === -1) return undefined
-    const next = index + 1
-    if (next >= items.length) {
-      setHistoryIndex(-1)
-      return ""
-    }
-    setHistoryIndex(next)
-    return items[next]
+    if (direction > 0 && historyIndex < 0) return undefined
+    historyIndex = Math.max(-1, Math.min(items.length - 1, historyIndex - direction))
+    return items[historyIndex] ?? ""
   }
 
   const cycleConfig = (id: ConfigId, fallback: readonly string[], direction = 1) => {
@@ -334,6 +384,12 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
     if (isCtrl(key, "p")) {
       key.preventDefault()
       openPalette()
+      return
+    }
+
+    if (isCtrl(key, "r") || isCtrl(key, "f")) {
+      key.preventDefault()
+      if (canSwitch()) open(isCtrl(key, "r") ? "history" : "files")
       return
     }
 
@@ -384,7 +440,7 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
           <box flexGrow={1} minHeight={0} flexDirection="row">
             <Show when={railVisible()}>
               <SessionRail session={props.session} sessions={sessions()} width={layout().left}
-                onNew={newSession} onSelect={loadSession} />
+                onNew={newSession} onSelect={loadSession} onHide={() => setSessionPanel(false)} />
             </Show>
             <box
               flexGrow={1}
@@ -424,16 +480,18 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
                   onSettings={openSettings}
                 />
                 <StatusBar session={props.session} columns={layout().composer} showContext={inSession() && !layout().right}
+                  restoreSessions={!sessionPanel() && dimensions().width >= SESSIONS_MIN_COLUMNS && dimensions().height >= PANELS_MIN_ROWS ? () => setSessionPanel(true) : undefined}
+                  restoreContext={!contextPanel() && inSession() && dimensions().width >= CONTEXT_MIN_COLUMNS && dimensions().height >= PANELS_MIN_ROWS ? () => setContextPanel(true) : undefined}
                   onAgents={openAgents} onPalette={openPalette} />
               </box>
               <Show when={!inSession()}><box flexGrow={1} minHeight={0} /></Show>
             </box>
             <Show when={layout().right > 0}>
-              <Sidebar session={props.session} width={layout().right} />
+              <Sidebar session={props.session} width={layout().right} onHide={() => setContextPanel(false)} />
             </Show>
           </box>
         }>
-          <BootScreen message="Connecting to agy acp…" />
+          <BootScreen message={props.viaBili ? "Connecting to agy via bili…" : "Connecting to agy acp…"} />
         </Show>
       }>
         <box flexGrow={1} alignItems="center" justifyContent="center">
@@ -450,8 +508,8 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
             <text fg={theme().text} wrapMode="word">
               {state().error ?? "agy exited unexpectedly."}
             </text>
-            <text fg={theme().muted} wrapMode="none">
-              Press ctrl+c to quit
+            <text fg={theme().muted} wrapMode="word">
+              {props.viaBili ? "Press ctrl+c to quit.\nDirect launch: agy-tui --no-billion-context" : "Press ctrl+c to quit"}
             </text>
           </box>
         </box>
@@ -464,6 +522,7 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
       <Show when={!state().permission && dialog()?.kind === "settings"}>
         <SettingsDialog
           session={props.session}
+          viaBili={props.viaBili}
           tab={dialog()?.tab ?? "model"}
           resetKey={String(dialog()?.seq ?? "")}
           onClose={closing}
@@ -474,12 +533,16 @@ export function App(props: { session: Session; agent?: string; onQuit?: () => vo
         <AgentsDialog cwd={state().cwd} create={dialog()?.kind === "add-agent"} onClose={closing} />
       </Show>
 
-      <Show when={!state().permission && (dialog()?.kind === "palette" || dialog()?.kind === "sessions")}>
+      <Show when={!state().permission && ["palette", "sessions", "history", "files"].includes(dialog()?.kind ?? "")}>
         <SelectDialog
           title={dialogTitle()}
           items={dialogItems()}
           placeholder={dialogPlaceholder()}
-          emptyText={dialog()?.kind === "sessions" ? dialog()?.error ?? (dialog()?.sessions ? "No matching sessions" : "Loading sessions…") : undefined}
+          emptyText={dialog()?.error ?? (dialog()?.kind === "sessions" ? (dialog()?.sessions ? "No matching sessions" : "Loading sessions…")
+            : dialog()?.kind === "history" ? (history().length ? "No matching prompts" : "No prompts in this conversation yet")
+            : dialog()?.kind === "files" ? (dialog()?.files ? "No matching workspace files" : "Finding workspace files…") : undefined)}
+          footer={dialog()?.kind === "files" ? (dialog()?.files?.truncated ? "Partial list · enter insert · esc close" : "enter insert path · esc close")
+            : dialog()?.kind === "history" ? "enter recall to edit · esc close" : undefined}
           resetKey={String(dialog()?.seq ?? "")}
           onSelect={pick}
           onClose={closing}

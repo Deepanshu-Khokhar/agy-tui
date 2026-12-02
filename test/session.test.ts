@@ -2,6 +2,42 @@ import { expect, test } from "bun:test"
 import { createSession } from "../src/state/session"
 import { fakeAgent } from "./fake-agent"
 
+test("an early launcher exit keeps its code and stderr when initialize fails", async () => {
+  let exit!: (code: number, tail: string) => void
+  const session = createSession("/work", {
+    ...fakeAgent().transport,
+    write: () => {}, // initialize is still pending when the child exits
+    onClose: cb => { exit = cb },
+  })
+  const starting = session.actions.start()
+  exit(42, "proxy could not start\n")
+  await starting
+  expect(session.state.status).toBe("error")
+  expect(session.state.error).toBe("ACP process exited (code 42). proxy could not start")
+})
+
+test("a launcher that exited before the screen mounted is not written to", async () => {
+  const fake = fakeAgent()
+  let exit!: (code: number, tail: string) => void
+  const session = createSession("/work", { ...fake.transport, onClose: cb => { exit = cb } })
+  exit(1, "launcher stopped")
+  await session.actions.start()
+  expect(fake.sent).toHaveLength(0)
+  expect(session.state.error).toContain("launcher stopped")
+})
+
+test("quit waits for the launcher to finish closing its session", async () => {
+  const stopped = Promise.withResolvers<void>()
+  const session = createSession("/work", { ...fakeAgent().transport, close: () => stopped.promise })
+  let done = false
+  const quitting = Promise.resolve(session.actions.quit()).then(() => { done = true })
+  await Promise.resolve()
+  expect(done).toBe(false)
+  stopped.resolve()
+  await quitting
+  expect(done).toBe(true)
+})
+
 test("prompt turn fills the transcript from recorded agy traffic", async () => {
   const fake = fakeAgent()
   const s = createSession("/work", fake.transport)
@@ -125,4 +161,299 @@ test("a permission request for a different session cannot affect the visible ses
   const answer = await fake.requestPermission({ sessionId: "different-session", toolCall: { toolCallId: "t9" }, options: [] })
   expect(answer).toEqual({ outcome: { outcome: "cancelled" } })
   expect(s.state.permission).toBeNull()
+})
+
+// Wraps the fake agent so agy's lines can be rewritten, dropped or extended without editing the shared fake.
+// `reply` rewrites the session/prompt reply (null drops it). `update` receives each session/update and
+// delivers whatever lines it chooses; it may move the timeline between deliveries.
+type Line = any
+function scriptedAgent(
+  fake: ReturnType<typeof fakeAgent>,
+  options: { reply?: (reply: Line) => object | null; update?: (line: Line, deliver: (line: Line) => void) => void } = {},
+) {
+  let promptId: number | undefined
+  let clientLine: (line: string) => void = () => {}
+  const deliver = (line: Line) => clientLine(JSON.stringify(line))
+  return {
+    ...fake.transport,
+    write(line: string) {
+      const message = JSON.parse(line)
+      if (message.method === "session/prompt") promptId = message.id
+      fake.transport.write(line)
+    },
+    onLine(cb: (line: string) => void) {
+      clientLine = cb
+      fake.transport.onLine(raw => {
+        const message = JSON.parse(raw)
+        if (message.method === "session/update") {
+          if (options.update) options.update(message, deliver)
+          else deliver(message)
+          return
+        }
+        if (message.id === undefined || message.id !== promptId) return clientLine(raw)
+        const next = options.reply ? options.reply(message) : message
+        if (next) deliver(next)
+      })
+    },
+  }
+}
+
+/** Test clock. The scripted agent moves it between deliveries, so each line is timed exactly. */
+function timeline() {
+  let ms = 0
+  return { now: () => ms, at: (value: number) => void (ms = value) }
+}
+
+const text = (sessionId: string, sessionUpdate: string, value: string): Line => ({
+  jsonrpc: "2.0",
+  method: "session/update",
+  params: { sessionId, update: { sessionUpdate, content: { type: "text", text: value } } },
+})
+const updateKind = (message: Line) => message.params.update.sessionUpdate as string
+
+const fixtureUsage = { inputTokens: 18888, outputTokens: 661, cachedReadTokens: 24504, cachedWriteTokens: 0, thoughtTokens: 320, totalTokens: 44053 }
+
+test("a completed live reply adds turn stats from dispatch to reply and keeps the raw usage", async () => {
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      tl.at(1400)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("edit a.txt")
+  const stats = s.state.items.at(-1)
+  expect(stats).toMatchObject({ kind: "turn_stats", stats: { durationMs: 3000, firstTextMs: 400, usage: fixtureUsage } })
+  if (stats?.kind !== "turn_stats") throw new Error()
+  expect(stats.stats.outputPerSecond).toBeCloseTo(661 / 3, 10)
+  expect(stats.stats.cacheHitPercent).toBeCloseTo((24504 / 43392) * 100, 10)
+  expect(s.state.lastUsage).toEqual(fixtureUsage)
+  expect(s.state.status).toBe("ready")
+})
+
+test("thought chunks before the reply do not set firstTextMs", async () => {
+  // The fixture's first update is agent_thought_chunk (at 1100). Only assistant text (at 1400) may set first text.
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      tl.at(updateKind(message) === "agent_thought_chunk" ? 1100 : 1400)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("edit a.txt")
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "turn_stats", stats: { firstTextMs: 400, durationMs: 3000 } })
+})
+
+test("empty assistant chunks never count as first text", async () => {
+  // An empty chunk at 1200 must be ignored; the real text at 1400 sets first text (400, not 200).
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      if (updateKind(message) === "agent_message_chunk") {
+        tl.at(1200)
+        deliver(text("fake-session", "agent_message_chunk", ""))
+        tl.at(1400)
+      }
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("edit a.txt")
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "turn_stats", stats: { firstTextMs: 400, durationMs: 3000 } })
+})
+
+test("only the first assistant text sets firstTextMs; later chunks do not move it", async () => {
+  // Assistant chunks arrive at 1400, then 1900 and 2500. First text must stay 400, not the last chunk's time.
+  const tl = timeline()
+  let chunks = 0
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      if (updateKind(message) === "agent_message_chunk") tl.at(++chunks === 1 ? 1400 : chunks === 2 ? 1900 : 2500)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("edit a.txt")
+  expect(chunks).toBeGreaterThan(2)
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "turn_stats", stats: { firstTextMs: 400, durationMs: 3000 } })
+})
+
+test("a reply with no assistant text has null firstTextMs", async () => {
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      if (updateKind(message) !== "agent_message_chunk") deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("tools only")
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "turn_stats", stats: { firstTextMs: null, durationMs: 3000 } })
+})
+
+test("assistant text from another session never sets firstTextMs", async () => {
+  // A foreign chunk at 1200 must not count; the visible chunk at 1400 is first text (400, not 200).
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      if (updateKind(message) === "agent_message_chunk") {
+        tl.at(1200)
+        deliver(text("other-session", "agent_message_chunk", "foreign"))
+        tl.at(1400)
+      }
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(4000)
+      return { ...message, result: { stopReason: "end_turn", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(1000)
+  await s.actions.send("edit a.txt")
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "turn_stats", stats: { firstTextMs: 400 } })
+  expect(s.state.items.some(i => i.kind === "assistant" && i.text.includes("foreign"))).toBe(false)
+})
+
+test("loaded history never sets firstTextMs or adds turn stats", async () => {
+  const tl = timeline()
+  const s = createSession("/work", scriptedAgent(fakeAgent(), { update: (m, deliver) => (tl.at(500), deliver(m)) }), { now: tl.now })
+  await s.actions.start()
+  expect(await s.actions.load("saved-session")).toBe(true)
+  expect(s.state.items.some(i => i.kind === "turn_stats")).toBe(false)
+  expect(s.state.items.some(i => i.kind === "assistant" && i.text === "A previous reply")).toBe(true)
+})
+
+test("a reply without usage still gets time-only stats and leaves lastUsage unset", async () => {
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      tl.at(100)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(250)
+      return { ...message, result: { stopReason: "end_turn" } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(0)
+  await s.actions.send("hi")
+  expect(s.state.items.at(-1)).toEqual({
+    kind: "turn_stats",
+    id: expect.any(String),
+    stats: { durationMs: 250, firstTextMs: 100, outputPerSecond: null, cacheHitPercent: null },
+  })
+  expect(s.state.lastUsage).toBeNull()
+})
+
+test("a non end_turn stop keeps the stats and adds a separate notice", async () => {
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      tl.at(10)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(1000)
+      return { ...message, result: { stopReason: "max_tokens", usage: fixtureUsage } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(0)
+  await s.actions.send("long")
+  const kinds = s.state.items.map(i => i.kind)
+  expect(kinds.slice(-2)).toEqual(["turn_stats", "notice"])
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "notice", text: "Stopped: max_tokens" })
+})
+
+test("partial and malformed usage does not leak invalid or stale counts into the next footer or sidebar", async () => {
+  let n = 0
+  const s = createSession("/work", scriptedAgent(fakeAgent(), { reply: m => ({ ...m, result: {
+    stopReason: "end_turn", usage: ++n === 1 ? fixtureUsage : { outputTokens: "unknown", inputTokens: 2 },
+  } }) }))
+  await s.actions.start()
+  await s.actions.send("first")
+  await s.actions.send("second")
+  const rows = s.state.items.filter(item => item.kind === "turn_stats")
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.stats.usage?.outputTokens).toBe(661)
+  expect(rows[1]!.stats.usage).toEqual({ inputTokens: 2 })
+  expect(rows[1]!.stats.cacheHitPercent).toBeNull()
+  expect(s.state.lastUsage).toEqual({ inputTokens: 2 })
+})
+
+test("a failed request adds no turn stats", async () => {
+  const tl = timeline()
+  const transport = scriptedAgent(fakeAgent(), {
+    update: (message, deliver) => {
+      tl.at(10)
+      deliver(message)
+    },
+    reply: message => {
+      tl.at(500)
+      return { jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "boom" } }
+    },
+  })
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(0)
+  await s.actions.send("fail")
+  expect(s.state.items.some(i => i.kind === "turn_stats")).toBe(false)
+  expect(s.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "error", text: "boom" })
+  expect(s.state.status).toBe("ready")
+})
+
+test("a disconnect during a reply adds no stale turn stats", async () => {
+  const tl = timeline()
+  let closeCb: (code: number | null, tail: string) => void = () => {}
+  const base = scriptedAgent(fakeAgent(), { reply: () => null })
+  const transport = {
+    ...base,
+    onClose(cb: (code: number | null, tail: string) => void) {
+      closeCb = cb
+    },
+  }
+  const s = createSession("/work", transport, { now: tl.now })
+  await s.actions.start()
+  tl.at(0)
+  const sending = s.actions.send("hang")
+  closeCb(1, "gone")
+  await sending
+  expect(s.state.status).toBe("error")
+  expect(s.state.items.some(i => i.kind === "turn_stats")).toBe(false)
 })

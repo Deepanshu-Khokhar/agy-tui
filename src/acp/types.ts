@@ -98,11 +98,12 @@ export interface NewSessionResult {
 }
 
 export interface PromptUsage {
-  inputTokens: number
-  outputTokens: number
+  inputTokens?: number
+  outputTokens?: number
   cachedReadTokens?: number
+  cachedWriteTokens?: number
   thoughtTokens?: number
-  totalTokens: number
+  totalTokens?: number
 }
 
 export interface PromptResult {

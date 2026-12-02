@@ -1,21 +1,31 @@
-// User interface preferences that outlive a session: theme, animations and the
-// sidebar. Stored as JSON in $XDG_CONFIG_HOME/agy-tui/prefs.json (or
-// ~/.config/agy-tui/prefs.json). A missing or broken file means defaults.
+// User preferences that outlive a session. Stored in $XDG_CONFIG_HOME/agy-tui/prefs.json
+// (or ~/.config/agy-tui/prefs.json). A missing or broken file means defaults.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { createSignal } from "solid-js"
+import { batch, createSignal } from "solid-js"
 
 export interface Prefs {
   theme?: string
   animations?: boolean
+  /** Legacy single switch for both panels. Written alongside the new fields and read only when they are absent. */
   sidebar?: boolean
+  sessionPanel?: boolean
+  contextPanel?: boolean
+  /** Launch through bili by default; false opts out on future launches. */
+  billionContext?: boolean
 }
 
 const [animations, setAnimationsSignal] = createSignal(true)
-const [sidebar, setSidebarSignal] = createSignal(true)
+const [sessionPanel, setSessionPanelSignal] = createSignal(true)
+const [contextPanel, setContextPanelSignal] = createSignal(true)
+// Missing is the normal first run. Don't treat a malformed value such as "false" as on.
+const prefersBili = (prefs: Prefs) => prefs.billionContext === undefined || prefs.billionContext === true
+const [billionContext, setBillionContextSignal] = createSignal(prefersBili({}))
 
-/** True when motion is on. Every animated component reads this through `useFrame`. */
-export { animations, sidebar }
+/** True while either panel is enabled. Ctrl+B and /sidebar toggle them together. */
+export const sidebar = () => sessionPanel() || contextPanel()
+
+export { animations, billionContext, contextPanel, sessionPanel }
 
 let file: string | undefined
 let stored: Prefs = {}
@@ -25,30 +35,52 @@ export function prefsPath(): string {
   return join(base, "agy-tui", "prefs.json")
 }
 
-/** Read the preferences file and apply animations and sidebar. Returns the stored values. */
+function readPrefs(path: string): Prefs {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"))
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw error
+  }
+}
+
+/** Read the preferences file and apply the saved UI and launch defaults. */
 export function loadPrefs(path = prefsPath()): Prefs {
   file = path
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"))
-    stored = parsed && typeof parsed === "object" ? (parsed as Prefs) : {}
+    stored = readPrefs(path)
   } catch {
     stored = {}
   }
   if (typeof stored.animations === "boolean") setAnimationsSignal(stored.animations)
-  if (typeof stored.sidebar === "boolean") setSidebarSignal(stored.sidebar)
+  const legacy = typeof stored.sidebar === "boolean" ? stored.sidebar : true
+  setSessionPanelSignal(typeof stored.sessionPanel === "boolean" ? stored.sessionPanel : legacy)
+  setContextPanelSignal(typeof stored.contextPanel === "boolean" ? stored.contextPanel : legacy)
+  setBillionContextSignal(prefersBili(stored))
   return stored
 }
 
-/** Merge a change into the file. Does nothing until `loadPrefs` chose a file (tests never write). */
-export function savePrefs(change: Prefs): void {
-  stored = { ...stored, ...change }
-  if (!file) return
+/** Merge with the latest saved choices so an older TUI cannot undo another session's opt-out. */
+export function savePrefs(change: Prefs): boolean {
   try {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(stored, null, 2) + "\n")
+    const next = { ...(file ? readPrefs(file) : stored), ...change }
+    if (file) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify(next, null, 2) + "\n")
+    }
+    stored = next
+    setBillionContextSignal(prefersBili(next))
+    return true
   } catch {
     // Preferences are a convenience; a read-only home must not break the UI.
+    return false
   }
+}
+
+/** Keep the saved launch choice separate from the transport of the running process. */
+export function setBillionContext(on: boolean): boolean {
+  return savePrefs({ billionContext: on })
 }
 
 export function setAnimations(on: boolean): void {
@@ -56,9 +88,33 @@ export function setAnimations(on: boolean): void {
   savePrefs({ animations: on })
 }
 
+/** Show or hide the session rail alone. The context panel keeps its own setting. */
+export function setSessionPanel(on: boolean): void {
+  setSessionPanelSignal(on)
+  savePanels()
+}
+
+/** Show or hide the context panel alone. The session rail keeps its own setting. */
+export function setContextPanel(on: boolean): void {
+  setContextPanelSignal(on)
+  savePanels()
+}
+
+/** Set both panels at once. One save writes the new fields and the legacy `sidebar` mirror. */
 export function setSidebar(on: boolean): void {
-  setSidebarSignal(on)
-  savePrefs({ sidebar: on })
+  batch(() => {
+    setSessionPanelSignal(on)
+    setContextPanelSignal(on)
+  })
+  savePanels()
+}
+
+function savePanels(): void {
+  savePrefs({
+    sessionPanel: sessionPanel(),
+    contextPanel: contextPanel(),
+    sidebar: sidebar(),
+  })
 }
 
 /** Forget the file and return to defaults. For tests, which share one process. */
@@ -66,5 +122,7 @@ export function resetPrefs(): void {
   file = undefined
   stored = {}
   setAnimationsSignal(true)
-  setSidebarSignal(true)
+  setSessionPanelSignal(true)
+  setContextPanelSignal(true)
+  setBillionContextSignal(prefersBili({}))
 }

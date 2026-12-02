@@ -1,10 +1,24 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gradient, mix, sample, shimmer, spinner, SPINNERS } from "../src/ui/anim"
 import { effortMeter, modelFamily } from "../src/ui/config"
-import { animations, loadPrefs, resetPrefs, savePrefs, setAnimations, sidebar } from "../src/ui/prefs"
+import {
+  animations,
+  billionContext,
+  contextPanel,
+  loadPrefs,
+  resetPrefs,
+  savePrefs,
+  sessionPanel,
+  setAnimations,
+  setBillionContext,
+  setContextPanel,
+  setSessionPanel,
+  setSidebar,
+  sidebar,
+} from "../src/ui/prefs"
 
 const dirs: string[] = []
 afterEach(() => {
@@ -70,4 +84,159 @@ test("prefs load, save and tolerate a broken file", () => {
 
   writeFileSync(path, "{not json")
   expect(loadPrefs(path)).toEqual({})
+})
+
+function tempPrefsPath(): string {
+  const dir = mkdtempSync(join(tmpdir(), "agy-tui-prefs-"))
+  dirs.push(dir)
+  return join(dir, "prefs.json")
+}
+
+test("session and context panels toggle independently and persist", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  setSessionPanel(false)
+  expect(sessionPanel()).toBe(false)
+  expect(contextPanel()).toBe(true)
+  expect(sidebar()).toBe(true)
+  setContextPanel(false)
+  expect(sidebar()).toBe(false)
+  setContextPanel(true)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+    sessionPanel: false,
+    contextPanel: true,
+    sidebar: true,
+  })
+})
+
+test("per-panel toggles survive reset and reload", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  setSessionPanel(false)
+  setContextPanel(true)
+  resetPrefs()
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(true)
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(false)
+  expect(contextPanel()).toBe(true)
+  expect(sidebar()).toBe(true)
+})
+
+test("Ctrl+B sidebar toggle sets both panels and keeps the legacy mirror in one save", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  setSessionPanel(false)
+  setSidebar(false)
+  expect(sessionPanel()).toBe(false)
+  expect(contextPanel()).toBe(false)
+  expect(sidebar()).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ sessionPanel: false, contextPanel: false, sidebar: false })
+  setSidebar(true)
+  expect(sessionPanel() && contextPanel()).toBe(true)
+  expect(JSON.parse(readFileSync(path, "utf8")).sidebar).toBe(true)
+})
+
+test("legacy sidebar boolean applies to both panels when the new fields are absent", () => {
+  const path = tempPrefsPath()
+  writeFileSync(path, JSON.stringify({ sidebar: false }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(false)
+  expect(contextPanel()).toBe(false)
+  expect(sidebar()).toBe(false)
+  resetPrefs()
+
+  writeFileSync(path, JSON.stringify({ sidebar: true }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(true)
+})
+
+test("new panel fields take precedence over the legacy sidebar boolean", () => {
+  const path = tempPrefsPath()
+  writeFileSync(path, JSON.stringify({ sidebar: false, sessionPanel: true }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(false)
+  expect(sidebar()).toBe(true)
+  resetPrefs()
+
+  writeFileSync(path, JSON.stringify({ sidebar: true, contextPanel: false }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(false)
+})
+
+test("invalid or missing panel values default to on", () => {
+  const path = tempPrefsPath()
+  writeFileSync(path, JSON.stringify({ sessionPanel: "no", contextPanel: 0, sidebar: "off" }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(true)
+  expect(sidebar()).toBe(true)
+  resetPrefs()
+
+  writeFileSync(path, JSON.stringify({ animations: false }))
+  loadPrefs(path)
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(true)
+})
+
+test("loading never writes the preferences file", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  expect(existsSync(path)).toBe(false)
+  writeFileSync(path, JSON.stringify({ sidebar: false }))
+  const before = readFileSync(path, "utf8")
+  loadPrefs(path)
+  expect(readFileSync(path, "utf8")).toBe(before)
+})
+
+test("Billion Context starts on without a preference and honours an explicit opt-out", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  expect(billionContext()).toBe(true)
+  expect(existsSync(path)).toBe(false)
+  for (const value of [true, "true", "false", 1, null, false, undefined]) {
+    writeFileSync(path, JSON.stringify({ theme: "nord", billionContext: value }))
+    loadPrefs(path)
+    expect(billionContext()).toBe(value === undefined || value === true)
+  }
+  setAnimations(false)
+  expect(billionContext()).toBe(true) // Saving a theme or other preference does not disable the default.
+  expect(setBillionContext(false)).toBe(true)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ theme: "nord", animations: false, billionContext: false })
+  resetPrefs()
+  expect(billionContext()).toBe(true)
+  loadPrefs(path)
+  expect(billionContext()).toBe(false)
+  // A regular file as the parent makes this fail even with elevated permissions.
+  loadPrefs(join(path, "unwritable"))
+  expect(setBillionContext(false)).toBe(false)
+  expect(billionContext()).toBe(true)
+  expect(JSON.parse(readFileSync(path, "utf8")).billionContext).toBe(false)
+})
+
+test("saving an unrelated preference in an older TUI preserves a newer opt-out", () => {
+  const path = tempPrefsPath()
+  writeFileSync(path, JSON.stringify({ billionContext: true, theme: "nord" }))
+  loadPrefs(path)
+  // Simulate a second TUI saving a new launch choice before this one changes panels.
+  writeFileSync(path, JSON.stringify({ billionContext: false, theme: "nord" }))
+  setSessionPanel(false)
+  const saved = JSON.parse(readFileSync(path, "utf8"))
+  expect(saved.billionContext).toBe(false)
+  expect(saved.sessionPanel).toBe(false)
+  expect(saved.theme).toBe("nord")
+})
+
+test("reset returns every panel and motion setting to defaults", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  setSidebar(false)
+  setAnimations(false)
+  resetPrefs()
+  expect(sessionPanel()).toBe(true)
+  expect(contextPanel()).toBe(true)
+  expect(animations()).toBe(true)
 })

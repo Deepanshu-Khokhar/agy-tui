@@ -40,19 +40,32 @@ export function StatusBar(props: {
   session: Session
   columns: number
   showContext: boolean
+  restoreSessions?: () => void
+  restoreContext?: () => void
   onAgents: () => void
   onPalette: () => void
 }) {
   const state = () => props.session.state
-  const context = () => props.showContext && formatContext(state().context.used, state().context.size)
+  const context = () => props.showContext ? formatContext(state().context.used, state().context.size) : undefined
   const switching = () => state().status === "switching"
-  const showAgents = () => state().status === "ready" && props.columns >= (context() ? 73 : 49)
-  const showPath = () => !switching() && props.columns >= (context() ? 57 : 30)
+  // Budget the always-reachable restore actions first, then optional hints.
+  const free = () => props.columns - (props.restoreSessions ? 12 : 0) - (props.restoreContext ? 11 : 0)
+    - (context() && props.columns >= 41 ? Bun.stringWidth(context()!) + 2 : 0) - (props.columns >= 24 ? 17 : 8)
+  const showAgents = () => state().status === "ready" && free() >= 32
+  const pathWidth = () => Math.min(30, free() - (showAgents() ? 18 : 0) - 4)
   return (
     <box height={1} flexShrink={0} width="100%" flexDirection="row" gap={2}>
-      <Show when={showPath()}>
+      <Show when={props.restoreSessions}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0} selectable={false}
+          onMouseUp={e => { if (e.button === 0) props.restoreSessions?.() }}>+ sessions</text>
+      </Show>
+      <Show when={props.restoreContext}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0} selectable={false}
+          onMouseUp={e => { if (e.button === 0) props.restoreContext?.() }}>+ context</text>
+      </Show>
+      <Show when={!switching() && pathWidth() >= 8}>
         <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-          {displayPath(state().cwd, Math.max(8, Math.min(30, props.columns - (context() ? 61 : 39))))}
+          {displayPath(state().cwd, pathWidth())}
         </text>
       </Show>
       <box flexGrow={1} minWidth={0} />

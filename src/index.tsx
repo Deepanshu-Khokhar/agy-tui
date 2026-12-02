@@ -3,19 +3,26 @@
 import { render } from "@opentui/solid"
 import { spawnAgy } from "./acp/client"
 import { isAgentId } from "./agents"
+import { DEFAULT_AGENT, installTitanLead, verifyDefaultAgent } from "./primary-agent"
 import { createSession } from "./state/session"
 import { App } from "./ui/App"
-import { loadPrefs, setAnimations } from "./ui/prefs"
+import { billionContext, loadPrefs, setAnimations } from "./ui/prefs"
 import { setTheme, theme, themes } from "./ui/theme"
 
 const USAGE = `agy-tui — terminal UI for Antigravity CLI
 
 Usage: agy-tui [options]
 
+Starts Antigravity through Billion Context (bili) by default.
+
 Options:
   -c, --continue       Resume the most recent session in this directory
   -r, --resume <id>    Resume a session by id
-      --agent <name>   Launch with a native Antigravity primary agent
+      --agent <name>   Override the default primary agent (${DEFAULT_AGENT})
+      --native-agent   Let Antigravity choose its own agent for this launch
+      --install-titan-lead  Install the portable user profile if absent, then exit
+      --billion-context     Use bili for this run even if turned off in Settings
+      --no-billion-context  Skip bili and launch agy directly for this run
       --theme <name>   Color theme (${Object.keys(themes).join(", ")})
       --no-anim        Turn animations off (saved for next time)
   -h, --help           Show this help`
@@ -24,6 +31,9 @@ interface CliArgs {
   continue: boolean
   resume?: string
   agent?: string
+  nativeAgent?: boolean
+  install?: boolean
+  billionContext?: boolean
   theme?: string
   noAnim: boolean
   help: boolean
@@ -37,6 +47,14 @@ function parseArgs(argv: string[]): CliArgs | string {
       args.continue = true
     } else if (arg === "--no-anim") {
       args.noAnim = true
+    } else if (arg === "--billion-context" || arg === "--no-billion-context") {
+      const on = arg === "--billion-context"
+      if (args.billionContext !== undefined && args.billionContext !== on) return "Choose either --billion-context or --no-billion-context, not both."
+      args.billionContext = on
+    } else if (arg === "--native-agent") {
+      args.nativeAgent = true
+    } else if (arg === "--install-titan-lead") {
+      args.install = true
     } else if (arg === "-h" || arg === "--help") {
       args.help = true
     } else if (arg === "-r" || arg === "--resume") {
@@ -63,6 +81,8 @@ function parseArgs(argv: string[]): CliArgs | string {
       return `Unknown option: ${arg}`
     }
   }
+  if (args.nativeAgent && args.agent) return "Choose either --agent <name> or --native-agent, not both."
+  if (args.install && argv.length > 1 && !args.help) return "Run --install-titan-lead on its own. It installs the profile and exits."
   return args
 }
 
@@ -103,6 +123,10 @@ async function main() {
     console.log(USAGE)
     return
   }
+  if (parsed.install) {
+    console.log(await installTitanLead())
+    return
+  }
   const prefs = loadPrefs()
   if (prefs.theme) setTheme(prefs.theme)
   if (parsed.noAnim) setAnimations(false)
@@ -111,12 +135,23 @@ async function main() {
     process.exit(1)
   }
 
-  const session = createSession(process.cwd(), spawnAgy(parsed.agent ? ["--agent", parsed.agent] : []))
-  await render(() => <App session={session} agent={parsed.agent} />, {
-    exitOnCtrlC: false,
-    backgroundColor: theme().bg,
-    useKittyKeyboard: { disambiguate: true, alternateKeys: true },
-  })
+  const agent = parsed.nativeAgent ? undefined : parsed.agent ?? DEFAULT_AGENT
+  if (agent === DEFAULT_AGENT) verifyDefaultAgent()
+  const viaBili = parsed.billionContext ?? billionContext()
+  const session = createSession(process.cwd(), spawnAgy(agent ? ["--agent", agent] : [], viaBili))
+  try {
+    await render(() => <App session={session} agent={agent} viaBili={viaBili} />, {
+      exitOnCtrlC: false,
+      // OpenTUI also destroys the renderer on SIGHUP/SIGTERM. Let the launcher
+      // finish closing its own proxy; don't cut that short with process.exit().
+      onDestroy: () => { void session.actions.quit() },
+      backgroundColor: theme().bg,
+      useKittyKeyboard: { disambiguate: true, alternateKeys: true },
+    })
+  } catch (error) {
+    await session.actions.quit()
+    throw error
+  }
   void begin(session, parsed)
 }
 

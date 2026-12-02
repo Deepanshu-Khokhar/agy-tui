@@ -22,7 +22,7 @@ export function Prompt(props: {
   textareaRef: (element: TextareaRenderable | undefined) => void
   onInput: (value: string) => void
   onPalette: () => void
-  onRecall: (direction: -1 | 1) => string | undefined
+  onRecall: (direction: -1 | 1, draft: string) => string | undefined
   onSubmit: (text: string) => boolean
   onSettings: (tab: Setting) => void
 }) {
@@ -99,11 +99,12 @@ export function Prompt(props: {
       }
       return
     }
-    if ((key.name === "up" || key.name === "down") && text() === "") {
-      const recalled = props.onRecall(key.name === "up" ? -1 : 1)
+    if ((key.name === "up" || key.name === "down") && !key.shift && !key.ctrl && !key.meta && !key.option && !key.super) {
+      const recalled = props.onRecall(key.name === "up" ? -1 : 1, text())
       if (recalled === undefined) return
       key.preventDefault()
       textarea?.setText(recalled)
+      textarea?.gotoBufferEnd()
       sync()
     }
   })

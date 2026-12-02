@@ -1,7 +1,7 @@
 // Generic centered list dialog with a filter box. Used for the command palette,
 // config pickers, themes and sessions so they all behave the same way.
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
-import { useKeyboard } from "@opentui/solid"
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { easeOutCubic, gradient, mix, useEntrance } from "../anim"
 import { ColorText } from "../Gradient"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
@@ -39,6 +39,8 @@ export function SelectDialog(props: {
 }) {
   const [query, setQuery] = createSignal("")
   const [selected, setSelected] = createSignal(0)
+  const dimensions = useTerminalDimensions()
+  const windowSize = () => Math.max(1, Math.min(WINDOW, dimensions().height - 9))
   const entrance = useEntrance(160)
 
   createEffect(
@@ -64,14 +66,12 @@ export function SelectDialog(props: {
 
   const start = () => {
     const length = filtered().length
-    if (length <= WINDOW) return 0
-    return Math.max(0, Math.min(selection() - Math.floor(WINDOW / 2), length - WINDOW))
+    if (length <= windowSize()) return 0
+    return Math.max(0, Math.min(selection() - Math.floor(windowSize() / 2), length - windowSize()))
   }
 
   const rows = createMemo(() =>
-    filtered()
-      .map((item, index) => ({ item, index }))
-      .slice(start(), start() + WINDOW),
+    filtered().slice(start(), start() + windowSize()).map((item, i) => ({ item, index: start() + i })),
   )
 
   const move = (delta: number) => {
@@ -116,9 +116,7 @@ export function SelectDialog(props: {
       zIndex={100}
     >
       <box
-        width="70%"
-        minWidth={40}
-        maxWidth={80}
+        width={Math.min(dimensions().width, 80, Math.max(40, Math.round(dimensions().width * 0.75)))}
         backgroundColor={theme().panel}
         borderStyle="rounded"
         borderColor={mix(theme().border, theme().borderActive, easeOutCubic(entrance()))}
@@ -138,12 +136,14 @@ export function SelectDialog(props: {
           </text>
           <input
             focused
+            flexGrow={1}
+            minWidth={0}
             value={query()}
             placeholder={props.placeholder ?? "Type to filter…"}
             placeholderColor={theme().muted}
             backgroundColor={theme().panel}
             textColor={theme().text}
-            onInput={value => setQuery(value)}
+            onInput={value => { setQuery(value); setSelected(0) }}
           />
         </box>
         <box height={1} flexShrink={0} overflow="hidden">
@@ -167,12 +167,13 @@ export function SelectDialog(props: {
                 paddingLeft={1}
                 paddingRight={1}
                 overflow="hidden"
+                onMouseUp={event => { if (event.button === 0) props.onSelect(row.item) }}
                 backgroundColor={row.index === selection() ? theme().element : undefined}
               >
                 <text fg={row.index === selection() ? theme().primary : theme().muted} wrapMode="none" flexShrink={0}>
                   {row.index === selection() ? "▸ " : "  "}
                 </text>
-                <text fg={theme().text} wrapMode="none" flexShrink={0}>
+                <text fg={theme().text} wrapMode="none" truncate flexShrink={1}>
                   {row.item.label}
                 </text>
                 <Show when={row.item.description}>

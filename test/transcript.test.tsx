@@ -42,6 +42,9 @@ test("transcript renders the recorded edit-and-shell turn", async () => {
   expect(frame).toContain("wc -l a.txt")
   expect(frame).toContain("2 a.txt")
   expect(frame).toContain("Replaced")
+  expect(frame).toContain("661 out")
+  expect(frame).toContain("56.5% cache hit")
+  expect(frame).toContain("tok/s avg")
 })
 
 test("unifiedDiff writes a valid replacement hunk", () => {
@@ -55,6 +58,24 @@ test("unifiedDiff writes a valid replacement hunk", () => {
       "+line 2",
     ].join("\n"),
   )
+})
+
+test("each reply keeps its own measured footer, even at 40 columns; unknown cache is not zero", async () => {
+  const session = await idleSession()
+  session.setState("items", [
+    { id: "a1", kind: "assistant", text: "One reply." },
+    { id: "s1", kind: "turn_stats", stats: { durationMs: 3_200, firstTextMs: 420, outputPerSecond: 30,
+      cacheHitPercent: 62.5, usage: { inputTokens: 60, cachedReadTokens: 100, outputTokens: 96, totalTokens: 256 } } },
+    { id: "u2", kind: "user", text: "Next question" },
+    { id: "a2", kind: "assistant", text: "No usage supplied." },
+    { id: "s2", kind: "turn_stats", stats: { durationMs: 1_250, firstTextMs: null, outputPerSecond: null, cacheHitPercent: null } },
+  ])
+  for (const width of [130, 80, 40]) {
+    const t = await renderTranscript(session, width, 30)
+    const frame = t.captureCharFrame()
+    expect(frame).toMatch(/One reply\.[\s\S]*Turn 3\.2s[\s\S]*first text 420ms[\s\S]*96 out[\s\S]*30 tok\/s avg[\s\S]*62\.5% cache hit[\s\S]*Next question[\s\S]*No usage supplied\.[\s\S]*cache hit n\/a/)
+    expect(frame).not.toMatch(/0% cache hit|NaN|Infinity/)
+  }
 })
 
 test("unifiedDiff handles insertions and deletions at the edges", () => {

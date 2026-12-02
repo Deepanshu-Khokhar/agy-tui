@@ -22,14 +22,87 @@ export interface Transport {
   write(line: string): void
   onLine(cb: (line: string) => void): void
   onClose(cb: (code: number | null, stderrTail: string) => void): void
-  close(): void
+  close(): void | Promise<void>
 }
 
-export function spawnAgy(args: string[] = []): Transport {
-  const proc = Bun.spawn(["agy", "acp", ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
+/** Time a wrapped child gets to exit after its stdin closes, before its process group is TERMed. */
+export const CLOSE_GRACE_MS = 5000
+/** Time a TERMed process group gets before it is SIGKILLed. */
+export const KILL_ESCALATION_MS = 2000
+
+/**
+ * Starts `agy acp` through the installed bili launcher by default. Pass false for a direct launch.
+ * Binaries come from PATH and run without a shell. A missing launcher is an error, not a silent fallback.
+ */
+export function spawnAgy(args: string[] = [], billionContext = true): Transport {
+  if (!billionContext) return launch(["agy", "acp", ...args], false)
+  const PATH = process.env.PATH
+  const bili = Bun.which("bili", { PATH })
+  if (!bili) {
+    throw new Error(
+      "bili (billion-context) was not found on PATH. Install billion-context, or run without it using --no-billion-context.",
+    )
+  }
+  if (!Bun.which("agy", { PATH })) {
+    throw new Error("agy (Antigravity CLI) was not found on PATH. bili wraps agy, so install the Antigravity CLI first.")
+  }
+  return launch([bili, "--no-auto-update", "antigravity", "acp", ...args], true)
+}
+
+/**
+ * Runs argv with piped stdio. A wrapped run leads its own process group (`detached`) so the group can be
+ * checked and, as a last resort, signalled. Close stdin first so agy can exit and bili can release its
+ * proxy. A shared listener can outlive this launch: its lifecycle belongs to bili, not the TUI.
+ */
+function launch(argv: string[], wrapped: boolean): Transport {
+  // Pass env explicitly: Bun resolves argv[0] through the PATH in this env, matching the Bun.which lookup above.
+  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: wrapped, env: process.env })
   let lineCb: (l: string) => void = () => {}
   let closeCb: (c: number | null, s: string) => void = () => {}
   let stderrTail = ""
+  let closing: Promise<void> | undefined
+  let retired = false
+
+  const groupSignal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-proc.pid, sig)
+    } catch {} // ESRCH: the group is already gone
+  }
+  const groupAlive = () => {
+    if (retired) return false
+    try {
+      process.kill(-proc.pid, 0)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") retired = true
+      return false
+    }
+  }
+  // Resolves true once the group is empty, or false after ms.
+  const groupGone = async (ms: number) => {
+    for (let waited = 0; waited < ms; waited += 25) {
+      if (!groupAlive()) return true
+      await Bun.sleep(25)
+    }
+    return !groupAlive()
+  }
+  const shutdown = async () => {
+    if (!wrapped) {
+      try {
+        proc.kill()
+      } catch {}
+      return
+    }
+    try {
+      // end() may return a Promise when a write is pending. Don't let it block the timeout.
+      void Promise.resolve(proc.stdin.end()).catch(() => {})
+    } catch {}
+    if (await groupGone(CLOSE_GRACE_MS)) return
+    groupSignal("SIGTERM")
+    if (await groupGone(KILL_ESCALATION_MS)) return
+    groupSignal("SIGKILL")
+  }
+
   ;(async () => {
     const dec = new TextDecoder()
     let buf = ""
@@ -47,15 +120,19 @@ export function spawnAgy(args: string[] = []): Transport {
     const dec = new TextDecoder()
     for await (const chunk of proc.stderr) stderrTail = (stderrTail + dec.decode(chunk)).slice(-2000)
   })()
-  proc.exited.then(code => closeCb(code, stderrTail))
+  proc.exited.then(code => {
+    if (wrapped) groupAlive() // Remember an empty group; never signal a recycled pid on a later quit.
+    closeCb(code, stderrTail)
+  })
   return {
     write: line => {
+      if (closing) return // stdin is already ended; nothing can answer a request now
       proc.stdin.write(line + "\n")
       proc.stdin.flush()
     },
     onLine: cb => (lineCb = cb),
     onClose: cb => (closeCb = cb),
-    close: () => proc.kill(),
+    close: () => (closing ??= shutdown()),
   }
 }
 
@@ -150,7 +227,7 @@ export class AcpClient {
     return this.request<{ configOptions: ConfigOption[] }>("session/set_config_option", { sessionId, configId, value })
   }
 
-  close() {
-    this.transport.close()
+  close(): void | Promise<void> {
+    return this.transport.close()
   }
 }

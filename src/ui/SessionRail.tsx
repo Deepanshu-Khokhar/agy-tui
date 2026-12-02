@@ -13,6 +13,7 @@ export function SessionRail(props: {
   width: number
   onNew: () => void
   onSelect: (id: string) => void
+  onHide: () => void
 }) {
   const dimensions = useTerminalDimensions()
   const state = () => props.session.state
@@ -32,9 +33,13 @@ export function SessionRail(props: {
   return (
     <box width={props.width} flexShrink={0} flexDirection="column" overflow="hidden"
       padding={2} gap={1} backgroundColor={mix(theme().bg, theme().panel, 0.45)}>
+      <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
+        <text fg={theme().text}><strong>Sessions</strong></text>
+        <text fg={theme().muted} selectable={false} onMouseUp={e => { if (e.button === 0) props.onHide() }}>hide</text>
+      </box>
       <Show when={saved().length > 0}>
         <scrollbox scrollX={false} flexShrink={1} minHeight={0}
-          height={Math.min(saved().length * 3 - 1, Math.max(1, dimensions().height - 7))}
+          height={Math.min(saved().length * 3 - 1, Math.max(1, dimensions().height - 9))}
           verticalScrollbarOptions={{ visible: false }}>
           <box flexDirection="column" gap={1}>
             <For each={saved()}>{item => {

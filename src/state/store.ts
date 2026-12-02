@@ -11,6 +11,7 @@ import type {
   SlashCommand,
   ToolCallUpdate,
 } from "../acp/types"
+import type { TurnStats } from "./turn-stats"
 
 export type TranscriptItem =
   | { kind: "user"; id: string; text: string }
@@ -19,6 +20,7 @@ export type TranscriptItem =
   | { kind: "tool"; id: string; tool: ToolCallUpdate }
   | { kind: "plan"; id: string; entries: { content: string; status: string }[] }
   | { kind: "notice"; id: string; text: string; tone: "info" | "error" }
+  | { kind: "turn_stats"; id: string; stats: TurnStats }
 
 export interface PendingPermission {
   request: PermissionRequest
@@ -133,6 +135,8 @@ export function createAppStore(cwd: string) {
     addUser: (text: string) => setState("items", items => [...items, { kind: "user", id: nid(), text }]),
     addNotice: (text: string, tone: "info" | "error" = "info") =>
       setState("items", items => [...items, { kind: "notice", id: nid(), text, tone }]),
+    /** Appended when a live prompt reply arrives. Never used for replayed history. */
+    addTurnStats: (stats: TurnStats) => setState("items", items => [...items, { kind: "turn_stats", id: nid(), stats }]),
     clearTranscript: () => setState({ items: [], title: "New session", lastUsage: null }),
     configValue: (id: string) => state.config.find(c => c.id === id)?.currentValue,
   }

@@ -9,7 +9,8 @@ import { easeOutCubic, gradient, mix, useEntrance, useFrame } from "../anim"
 import { ColorText } from "../Gradient"
 import { configOption, effortMeter, modelFamily, type ConfigId, type ModelFamily } from "../config"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
-import { animations, setAnimations, setSidebar, sidebar } from "../prefs"
+import { animations, billionContext, contextPanel, sessionPanel, setAnimations, setBillionContext, setContextPanel, setSessionPanel } from "../prefs"
+import { CONTEXT_MIN_COLUMNS, SESSIONS_MIN_COLUMNS } from "../layout"
 import { applyTheme, setTheme, theme, themes } from "../theme"
 import { modeColor } from "../StatusBar"
 
@@ -59,6 +60,8 @@ const KEY_ROWS: [string, string][] = [
   ["shift+enter", "newline"],
   ["/", "commands"],
   ["ctrl+p", "palette"],
+  ["ctrl+r", "find a previous prompt"],
+  ["ctrl+f", "insert a file path"],
   ["ctrl+s", "settings"],
   ["tab", "mode"],
   ["shift+tab", "custom agents"],
@@ -82,6 +85,7 @@ interface Row {
 
 export function SettingsDialog(props: {
   session: Session
+  viaBili?: boolean
   tab: SettingsTab
   /** Changes each time the dialog is opened; reset local state when it changes. */
   resetKey: string
@@ -91,6 +95,7 @@ export function SettingsDialog(props: {
   const [tab, setTab] = createSignal<SettingsTab>(props.tab)
   const [selected, setSelected] = createSignal(0)
   const [applied, setApplied] = createSignal("")
+  const [saveError, setSaveError] = createSignal(false)
   // Theme shown when the dialog opened, restored when it is dismissed.
   const [restoreTheme] = createSignal(theme().name)
   // The underline slides from the previous tab to the active one; the clock stops when it lands.
@@ -154,7 +159,10 @@ export function SettingsDialog(props: {
       case "interface":
         return [
           { key: "animations", label: "Animations", hint: animations() ? "on" : "off", value: "animations" },
-          { key: "sidebar", label: "Sidebars", hint: sidebar() ? "on" : "off", value: "sidebar" },
+          { key: "sessions-panel", label: "Sessions panel", hint: sessionPanel() ? "on" : "off", value: "sessions-panel" },
+          { key: "context-panel", label: "Context panel", hint: contextPanel() ? "on" : "off", value: "context-panel" },
+          { key: "billion-context", label: "Billion Context · next launch", hint: billionContext() ? "on" : "off",
+            description: props.viaBili ? "This run: via bili" : "This run: direct", value: "billion-context" },
         ]
       case "keys":
         return KEY_ROWS.map(([key, label]) => ({ key, label: key, description: label, value: key }))
@@ -224,7 +232,8 @@ export function SettingsDialog(props: {
     if (currentRow >= 0) setSelected(currentRow)
   }
 
-  const flash = (label: string) => {
+  const flash = (label: string, failed = false) => {
+    setSaveError(failed)
     setFeedbackStart(feedbackFrame())
     setApplied(label)
   }
@@ -253,9 +262,16 @@ export function SettingsDialog(props: {
         if (row.key === "animations") {
           setAnimations(!animations())
           flash("Animations " + (animations() ? "on" : "off"))
-        } else {
-          setSidebar(!sidebar())
-          flash("Sidebar " + (sidebar() ? "on" : "off"))
+        } else if (row.key === "sessions-panel") {
+          setSessionPanel(!sessionPanel())
+          flash("Sessions panel " + (sessionPanel() ? "on" : "off"))
+        } else if (row.key === "context-panel") {
+          setContextPanel(!contextPanel())
+          flash("Context panel " + (contextPanel() ? "on" : "off"))
+        } else if (row.key === "billion-context") {
+          const on = !billionContext()
+          if (setBillionContext(on)) flash(on ? "Next launch: via bili" : "Next launch: direct")
+          else flash("Could not save launch preference", true)
         }
         return
       case "keys":
@@ -376,8 +392,8 @@ export function SettingsDialog(props: {
           </text>
           <box flexGrow={1} />
           <Show when={applied() && feedback() > 0}>
-            <text fg={theme().success} wrapMode="none" flexShrink={0}>
-              {"✓ " + applied()}
+            <text fg={saveError() ? theme().error : theme().success} wrapMode="none" flexShrink={0}>
+              {(saveError() ? "! " : "✓ ") + applied()}
             </text>
           </Show>
         </box>
@@ -435,6 +451,11 @@ export function SettingsDialog(props: {
                   >
                     <box
                       id={row.key}
+                      onMouseUp={event => {
+                        if (event.button !== 0 || tab() !== "interface") return
+                        setSelected(selectable().findIndex(r => r.key === row.key))
+                        apply()
+                      }}
                       height={1}
                       flexDirection="row"
                       gap={1}
@@ -529,7 +550,9 @@ export function SettingsDialog(props: {
         </text>
         <Show when={tab() === "interface"}>
           <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-            {"  sidebar needs at least 110 columns"}
+            {current()?.key === "billion-context"
+              ? "  bili proxies model requests and stores history locally."
+              : `  Sessions: ${SESSIONS_MIN_COLUMNS}+ cols · Context: ${CONTEXT_MIN_COLUMNS}+ in chat`}
           </text>
         </Show>
       </box>

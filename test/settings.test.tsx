@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { App } from "../src/ui/App"
 import { createSession } from "../src/state/session"
-import { animations, setAnimations } from "../src/ui/prefs"
+import { animations, contextPanel, loadPrefs, resetPrefs, sessionPanel, setAnimations } from "../src/ui/prefs"
 import { theme } from "../src/ui/theme"
 import { fakeAgent } from "./fake-agent"
 
@@ -10,12 +13,13 @@ const cleanups: (() => void)[] = []
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
+  resetPrefs()
 })
 
-async function setup(width = 120, height = 36) {
+async function setup(width = 120, height = 36, now?: () => number, viaBili = false) {
   const fake = fakeAgent()
-  const session = createSession("/work", fake.transport)
-  const t = await testRender(() => <App session={session} />, { width, height, kittyKeyboard: true })
+  const session = createSession("/work", fake.transport, { now })
+  const t = await testRender(() => <App session={session} viaBili={viaBili} />, { width, height, kittyKeyboard: true })
   cleanups.push(() => {
     t.dispose()
     session.actions.quit()
@@ -99,11 +103,19 @@ test("interface toggle flips animations and restores cleanly", async () => {
   await t.renderOnce()
   const frame = t.captureCharFrame()
   expect(frame).toContain("Animations")
-  expect(frame).toContain("Sidebar")
+  expect(frame).toContain("Sessions panel")
+  expect(frame).toContain("Context panel")
   await t.mockInput.pressEnter()
   expect(animations()).toBe(!before)
   setAnimations(before)
   expect(animations()).toBe(before)
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.pressEnter()
+  expect(sessionPanel()).toBe(false)
+  expect(contextPanel()).toBe(true)
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.pressEnter()
+  expect(contextPanel()).toBe(false)
 })
 
 test("keys tab lists each shortcut with what it does", async () => {
@@ -115,6 +127,33 @@ test("keys tab lists each shortcut with what it does", async () => {
   expect(frame).toMatch(/ctrl\+b\s+sidebar/)
   expect(frame).toMatch(/shift\+tab\s+custom agents/i)
   expect(frame).toMatch(/esc\s+interrupt or close/)
+})
+
+test("Billion Context separates this run's route from the saved preference; clicking never reconnects", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-route-prefs-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const prefs = join(dir, "prefs.json")
+  loadPrefs(prefs)
+  const { t, fake, session } = await setup(80, 24, undefined, true)
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.mockInput.pressKey("5")
+  await t.renderOnce()
+  const before = t.captureCharFrame().split("\n")
+  const y = before.findIndex(row => row.includes("Billion Context"))
+  expect(y).toBeGreaterThan(-1)
+  expect(before[y]).toMatch(/next launch.*on.*This run: via bili/)
+  const id = session.state.sessionId
+  const count = fake.sent.length
+  await t.mockMouse.click(before[y].indexOf("Billion Context"), y)
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toMatch(/next launch.*off.*This run: via bili/)
+  expect(JSON.parse(readFileSync(prefs, "utf8")).billionContext).toBe(false)
+  await t.mockInput.pressEnter()
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toMatch(/next launch.*on.*This run: via bili/)
+  expect(JSON.parse(readFileSync(prefs, "utf8")).billionContext).toBe(true)
+  expect(session.state.sessionId).toBe(id)
+  expect(fake.sent.length).toBe(count)
 })
 
 test("tab underline lands under the active tab", async () => {
@@ -147,6 +186,44 @@ test("wide conversations show measured context in the right pane; smaller ones u
   expect(narrow).not.toContain("Context")
   expect(narrow).toContain("50K / 100K (50%)")
   expect(narrow).toContain("Hello")
+})
+
+test("the top of the right panel shows the latest measured turn, above context", async () => {
+  const times = [100, 520, 3300]
+  const { session, t } = await setup(120, 36, () => times.shift()!)
+  // Isolate the 27-column rail so matching text in the transcript cannot pass this check.
+  const rail = () => t.captureCharFrame().split("\n").map(line => line.slice(93).trim()).filter(Boolean).join("\n")
+  await session.actions.send("Hello")
+  await t.renderOnce()
+  expect(rail()).toMatch(/^Last turn\s+hide\nAvg speed\s+206\.6 tok\/s\nFirst text\s+420ms\nTotal time\s+3\.2s\nCache hit\s+56\.5%/)
+  expect(rail()).toMatch(/Output\s+661/)
+  expect(rail()).toMatch(/Uncached in\s+18,888/)
+  expect(rail()).toMatch(/Cache read\s+24,504[\s\S]*\nContext\n/)
+  t.resize(120, 16)
+  await t.renderOnce()
+  expect(rail()).toContain("1% used") // The full readout fits at the smallest supported panel size.
+
+  const header = t.captureCharFrame().split("\n").findIndex(line => line.slice(93).includes("Last turn"))
+  const x = t.captureCharFrame().split("\n")[header].lastIndexOf("hide")
+  await t.mockMouse.click(x, header)
+  await t.renderOnce()
+  expect(t.captureCharFrame()).not.toContain("Last turn")
+  expect(t.captureCharFrame()).toContain("+ context")
+  const rows = t.captureCharFrame().split("\n")
+  const restore = rows.findIndex(line => line.includes("+ context"))
+  await t.mockMouse.click(rows[restore].indexOf("+ context"), restore)
+  await t.renderOnce()
+  expect(rail()).toMatch(/^Last turn\s+hide\nAvg speed\s+206\.6 tok\/s/)
+
+  // A second turn with no token counts replaces, rather than merges with, the first.
+  session.addTurnStats({ durationMs: 1400, firstTextMs: null, outputPerSecond: null, cacheHitPercent: null })
+  await t.renderOnce()
+  expect(rail()).toMatch(/^Last turn\s+hide\nAvg speed\s+n\/a\nFirst text\s+n\/a\nTotal time\s+1\.4s\nCache hit\s+n\/a\nContext\n/)
+  expect(rail()).not.toContain("661")
+  await session.actions.load("saved-session")
+  await t.renderOnce()
+  expect(rail()).toMatch(/^Context\s+hide\nSaved conversation/)
+  expect(rail()).not.toContain("Last turn")
 })
 
 test("settings footer stays inside the panel", async () => {
