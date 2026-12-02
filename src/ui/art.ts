@@ -28,10 +28,12 @@ export const ORBIT: ReadonlyArray<readonly [number, number]> = [
   [5, 8], [3, 8], [2, 7], [1, 6], [1, 5],
 ] as const
 
-/** Sparse star positions relative to the logo: [column, row, phase]. */
+/** Sparse stars around the wordmark: [column, row, phase], row 0 = above. */
 export const STARS: ReadonlyArray<readonly [number, number, number]> = [
-  [2, 4, 0],
-  [41, 6, 2],
+  [7, 0, 0],
+  [14, 0, 2.1],
+  [2, 1, 4.2],
+  [20, 1, 1.3],
 ]
 
 export const TIPS = [

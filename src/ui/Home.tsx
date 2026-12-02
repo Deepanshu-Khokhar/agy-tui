@@ -26,24 +26,29 @@ function Logo(props: { compact: boolean; phase: number; dot: number }) {
 /** Sparse stars around the wordmark; each twinkles on its own phase. */
 function Starfield() {
   const frame = useFrame(8)
-  const star = (col: number, phase: number) =>
+  const twinkle = (phase: number) =>
     mix(theme().bg, theme().muted, 0.25 + 0.75 * easeInOutSine((Math.sin(frame() * 0.22 + phase) + 1) / 2))
-  const top = () => star(7, STARS[0][2])
-  const bottom = () => star(20, STARS[1][2])
+  const row = (index: number, glyphs: readonly string[]) => {
+    const stars = STARS.filter(([, r]) => r === index)
+    const first = Math.min(...stars.map(([col]) => col))
+    const last = Math.max(...stars.map(([col]) => col))
+    const cells: string[] = Array(last - first + 1).fill(" ")
+    stars.forEach(([col], i) => {
+      cells[col - first] = glyphs[i] ?? "·"
+    })
+    return (
+      <text wrapMode="none" flexShrink={0}>
+        {cells.map((glyph, i) => {
+          const star = stars.find(([col]) => col - first === i)
+          return <span style={{ fg: star ? twinkle(star[2]) : theme().bg }}>{glyph}</span>
+        })}
+      </text>
+    )
+  }
   return (
     <box flexDirection="column" alignItems="center" flexShrink={0} height={2}>
-      <text wrapMode="none" flexShrink={0}>
-        <span style={{ fg: theme().bg }}>{"      "}</span>
-        <span style={{ fg: top() }}>✦</span>
-        <span style={{ fg: theme().bg }}>{"         "}</span>
-        <span style={{ fg: theme().muted }}>⋆</span>
-      </text>
-      <text wrapMode="none" flexShrink={0}>
-        <span style={{ fg: theme().muted }}>{"  ⋆          "}</span>
-        <span style={{ fg: bottom() }}>·</span>
-        <span style={{ fg: theme().bg }}>{"      "}</span>
-        <span style={{ fg: theme().muted }}>✦</span>
-      </text>
+      {row(0, ["✦", "⋆"])}
+      {row(1, ["⋆", "·"])}
     </box>
   )
 }
