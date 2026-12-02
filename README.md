@@ -1,11 +1,54 @@
+<div align="center">
+
 # agy-tui
 
-An [OpenCode](https://github.com/anomalyco/opencode)-style terminal UI for the
-Antigravity CLI (`agy`).
+**A quiet, OpenCode-style terminal UI for the Antigravity CLI.**
+
+A large centered composer, a clean conversation view, every model and effort
+level in one settings dialog, and native custom agents, all on top of the real
+`agy`.
+
+<img src="docs/screenshots/home.png" alt="agy-tui home: the AGY wordmark above a wide, centered composer" width="900">
+
+</div>
+
+## Highlights
+
+- **Calm by default.** The home screen is just the wordmark and a wide composer.
+  Model, effort and mode sit on one line inside it.
+- **Conversation view.** Plain messages, collapsible thoughts, tool cards,
+  diffs and plans. Recent workspace sessions appear on the left and context
+  usage on the right when the terminal is wide enough.
+- **Everything in Settings.** `ctrl+s` lists every model, effort level, mode,
+  theme and interface option that `agy` reports.
+- **Custom agents.** Browse and create native Antigravity agents from
+  `shift+tab`, then launch one with `agy-tui --agent <name>`.
+- **Your `agy`, unchanged.** Login, models, tools, permissions and saved
+  conversations stay in the installed CLI.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/chat.png" alt="A conversation with a diff and test result"></td>
+    <td width="50%"><img src="docs/screenshots/settings.png" alt="Settings with every model grouped by family"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Conversation: sessions left, context right, composer docked</sub></td>
+    <td align="center"><sub>Settings: model, effort, mode, theme, interface and keys</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/add-agent.png" alt="The New agent form"></td>
+    <td width="50%"><img src="docs/screenshots/home-narrow.png" alt="The home screen in an 80 by 24 terminal"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Add agent: writes a native Markdown definition</sub></td>
+    <td align="center"><sub>80x24: rails step aside so the input stays usable</sub></td>
+  </tr>
+</table>
+
+## How it works
 
 agy-tui does not patch agy. It starts `agy acp` (the Agent Client Protocol
-server built into agy) and draws its own interface over it. Login, models,
-tools, permissions and saved conversations all stay in agy. ACP is the supported
+server built into agy) and draws its own interface over it. ACP is the supported
 interface to the installed CLI, not a separate model backend. Google's
 [public CLI repository](https://github.com/google-antigravity/antigravity-cli)
 contains documentation and examples, not the CLI source to fork. See the
@@ -138,3 +181,10 @@ Tests never start the real agy. To record new fixture traffic, drive
   `<span>` is ignored without an error.
 - Animate only through `useFrame` in `src/ui/anim.ts`; it runs on the
   renderer's shared clock and pauses when nothing is active.
+
+## Credits
+
+The layout follows [OpenCode](https://github.com/anomalyco/opencode)'s quiet
+home and conversation screens. The AGY wordmark is original. Screenshots in
+`docs/screenshots/` are rendered from this app's own test renderer against a
+fake agent, so they show no real account or workspace.
