@@ -4,7 +4,7 @@ import { createMemo, For, Show } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import type { Session } from "../state/session"
 import { easeInOutSine, easeOutCubic, gradient, mix, shimmer, SPINNERS, spinner, useEntrance, useFrame } from "./anim"
-import { COMPACT_LOGO, LOGO, ORBIT, STARS, TIPS } from "./art"
+import { COMPACT_LOGO, LOGO, STARS, TIPS } from "./art"
 import { currentName, effortLevel, effortMeter } from "./config"
 import { ColorBlock, ColorText } from "./Gradient"
 import { modeColor } from "./StatusBar"
@@ -12,12 +12,13 @@ import { theme } from "./theme"
 
 type Size = { width: number; height: number }
 
+// The full home needs about 27 rows below the header and above the prompt.
 function useCompact(dimensions: () => Size) {
-  return createMemo(() => dimensions().width < 72 || dimensions().height < 26)
+  return createMemo(() => dimensions().width < 72 || dimensions().height < 30)
 }
 
-/** Block letters with a flowing brand gradient and a dot circling the orbit. */
-function Logo(props: { compact: boolean; phase: number; dot: number }) {
+/** Block letters inside a dotted orbit, with a flowing brand gradient. */
+function Logo(props: { compact: boolean; phase: number }) {
   const lines = () => (props.compact ? COMPACT_LOGO : LOGO)
   const count = () => Math.max(...lines().map(line => Array.from(line).length))
   return <ColorBlock lines={lines()} colors={gradient(theme().gradient, count(), props.phase)} />
@@ -88,10 +89,10 @@ const KEYS: ReadonlyArray<readonly [string, string]> = [
 /** Key hints in two aligned columns. */
 function KeyHints(props: { compact: boolean }) {
   const columns = () => {
-    const rows = props.compact ? Math.ceil(KEYS.length / 2) : KEYS.length
+    const rows = Math.ceil(KEYS.length / 2)
     return [KEYS.slice(0, rows), KEYS.slice(rows)]
   }
-  const width = () => (props.compact ? 7 : 8)
+  const width = () => 7
   return (
     <box flexDirection="row" justifyContent="center" gap={props.compact ? 2 : 4} flexShrink={0}>
       <For each={columns()}>
@@ -159,10 +160,10 @@ export function Home(props: { session: Session }) {
       backgroundColor={theme().bg}
       overflow="hidden"
     >
-      <Show when={!compact()}>
+      <Show when={!compact() && dimensions().height >= 34}>
         <Starfield />
       </Show>
-      <Logo compact={compact()} phase={phase()} dot={Math.floor(frame() / 3) % ORBIT.length} />
+      <Logo compact={compact()} phase={phase()} />
       <text fg={theme().muted} wrapMode="none" flexShrink={0}>
         {"antigravity \u00b7 in your terminal" + (version() ? `   ${version()}` : "")}
       </text>

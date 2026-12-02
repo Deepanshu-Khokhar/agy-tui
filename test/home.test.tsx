@@ -41,7 +41,7 @@ test("home at 80x24 renders the compact logo and model", async () => {
   const { t } = await setup(80, 24)
   const frame = t.captureCharFrame()
   console.log("=== HOME 80x24 ===\n" + frame + "\n=== END 80x24 ===")
-  expect(frame).toContain("▄▀▀▄")
+  expect(frame).toContain("▄▀█ █▀▀ █▄█")
   expect(frame).toContain("Gemini 4 Neon")
   expect(frame).toContain("ctrl+s")
 })
@@ -72,4 +72,15 @@ test("animations off renders identical consecutive frames", async () => {
   await home.renderOnce()
   const h2 = home.captureCharFrame()
   expect(h2).toBe(h1)
+})
+
+test("home fits without clipping at every common height", async () => {
+  for (const [width, height] of [[80, 24], [100, 30], [120, 32], [120, 36]] as const) {
+    const { t } = await setup(width, height)
+    const frame = t.captureCharFrame()
+    // The tagline and the last key hint row both survive: nothing is cut off.
+    expect(frame).toContain("antigravity")
+    expect(frame).toContain("interrupt")
+    expect(frame).toContain("Gemini 4 Neon")
+  }
 })

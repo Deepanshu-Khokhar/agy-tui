@@ -14,18 +14,10 @@ export const LOGO = [
   "             ·······················             ",
 ] as const
 
-/** Compact logo for short or narrow terminals (34 columns, 3 rows). */
+/** Compact logo for short or narrow terminals: "AGY" in half blocks beside a small planet. */
 export const COMPACT_LOGO = [
-  "  ▄▀▀▄   ▄▀▀▄   ▄▀▀▄      · · ·  ",
-  "  █  █   █  █   █  █   ·   ◜ ◠ ◝  ",
-  "  ▀▀▀▀   ▀▀▀▀   ▀▀▀▀      · · ·  ",
-] as const
-
-/** Positions of the orbiting dot for the full logo, clockwise from the left. */
-export const ORBIT: ReadonlyArray<readonly [number, number]> = [
-  [1, 4], [1, 3], [2, 2], [3, 1], [5, 1], [7, 1], [9, 2],
-  [10, 3], [11, 4], [11, 5], [11, 6], [10, 7], [9, 8], [7, 8],
-  [5, 8], [3, 8], [2, 7], [1, 6], [1, 5],
+  "▄▀█ █▀▀ █▄█   ◜◠◝",
+  "█▀█ █▄█  █    ◟◡◞",
 ] as const
 
 /** Sparse stars around the wordmark: [column, row, phase], row 0 = above. */
