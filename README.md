@@ -21,6 +21,7 @@ dist/agy-tui                 # new session in the current folder
 dist/agy-tui -c              # continue the latest session for this folder
 dist/agy-tui -r <id>         # resume a session by id
 dist/agy-tui --theme catppuccin
+dist/agy-tui --no-anim       # turn animations off (remembered)
 ```
 
 `bun src/index.tsx` works only from this folder, because Bun reads the
@@ -38,13 +39,30 @@ agy must be on `PATH` and logged in (`agy` once interactively, or `agy acp --log
 | ctrl+p | command palette |
 | tab | cycle mode: default → accept-edits → auto → plan |
 | ctrl+t | cycle thinking level |
+| ctrl+s | settings: every model, effort level, mode, theme and interface option |
+| ctrl+b | show or hide the sidebar (needs a terminal at least 110 columns wide) |
 | ctrl+n | new session |
 | ctrl+l | session list |
 | ctrl+c | interrupt, clear prompt, then quit |
 
-Typing `/` opens the palette with local commands (`/model`, `/effort`,
-`/mode`, `/theme`, `/sessions`, `/new`, `/clear`, `/quit`) and agy's own slash
-commands (`/goal`, `/plan`, `/compact`, …).
+Typing `/` opens the palette with local commands (`/settings`, `/model`,
+`/effort`, `/mode`, `/theme`, `/animations`, `/sidebar`, `/keys`, `/sessions`,
+`/new`, `/clear`, `/quit`) and agy's own slash commands (`/goal`, `/plan`,
+`/compact`, …).
+
+## Settings and themes
+
+The settings dialog (ctrl+s) has tabs for Model, Effort, Mode, Theme,
+Interface and Keys. Model, effort and mode lists come from agy, so new models
+appear without a change here. Moving through themes previews them live; esc
+restores the previous one.
+
+Themes: antigravity (default), opencode, catppuccin, tokyonight, dracula,
+gruvbox, nord, rosepine, light.
+
+Theme, animations and sidebar choices are saved to
+`$XDG_CONFIG_HOME/agy-tui/prefs.json` (default `~/.config/agy-tui/prefs.json`).
+`--theme` overrides the saved theme for one run.
 
 ## Layout
 
@@ -53,6 +71,8 @@ commands (`/goal`, `/plan`, `/compact`, …).
 | `src/acp/` | JSON-RPC client for `agy acp` and protocol types |
 | `src/state/` | Solid store fed by session updates; actions the UI calls |
 | `src/ui/` | OpenTUI components, themes, dialogs |
+| `src/ui/anim.ts` | The one animation clock (`useFrame`), spinners and color blending; all motion stops when animations are off |
+| `src/ui/prefs.ts` | Saved preferences |
 | `test/fake-agent.ts` | Fake agy that replays recorded traffic from `test/fixtures/` |
 
 ## Develop
@@ -72,3 +92,10 @@ Tests never start the real agy. To record new fixture traffic, drive
 - Edits arrive as `tool_call_update` with `content: [{type: "diff", oldText, newText}]`.
 - Shell output arrives in `rawOutput.output` with a short agy preamble.
 - The client advertises no `fs` or `terminal` capability, so agy uses its own tools.
+
+## OpenTUI notes (0.9.12)
+
+- Color single characters with `<span style={{ fg }}>`. A bare `fg` prop on
+  `<span>` is ignored without an error.
+- Animate only through `useFrame` in `src/ui/anim.ts`; it runs on the
+  renderer's shared clock and pauses when nothing is active.
