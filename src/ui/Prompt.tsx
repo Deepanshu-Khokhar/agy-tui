@@ -1,150 +1,173 @@
-// Prompt box: a mode-colored panel with a textarea, a busy status line and a
-// mode hint. Enter submits; shift+enter and ctrl+j insert a newline.
-import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { useKeyboard } from "@opentui/solid"
+// One uncontrolled textarea is reused when the composer moves into chat.
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { Session } from "../state/session"
-import { SPINNERS, mix, pulse, shimmer, spinner, useFrame } from "./anim"
-import { ColorText } from "./Gradient"
-import { currentName } from "./config"
+import { SPINNERS, spinner, useFrame } from "./anim"
+import { configOption, currentName } from "./config"
 import { isEnter, isPress, isShiftEnter } from "./keys"
 import { modeColor } from "./StatusBar"
+import { clipColumns } from "./text"
 import { theme } from "./theme"
 
-const KEY_BINDINGS = [
-  { name: "return", action: "newline" as const },
-  { name: "return", shift: true, action: "newline" as const },
-  { name: "j", ctrl: true, action: "newline" as const },
-  { name: "linefeed", action: "newline" as const },
-]
+type Setting = "mode" | "model" | "effort"
+type Label = { value: string; fg: string; setting?: Setting }
 
 export function Prompt(props: {
   session: Session
+  variant: "home" | "session"
+  columns: number
+  agent?: string
   focused: boolean
   textareaRef: (element: TextareaRenderable | undefined) => void
   onInput: (value: string) => void
   onPalette: () => void
   onRecall: (direction: -1 | 1) => string | undefined
-  onSubmit: (text: string) => void
+  onSubmit: (text: string) => boolean
+  onSettings: (tab: Setting) => void
 }) {
   let textarea: TextareaRenderable | undefined
-  const busy = () => props.session.state.status === "busy"
+  const dimensions = useTerminalDimensions()
+  const state = () => props.session.state
+  const busy = () => state().status === "busy"
   const frame = useFrame(10, busy)
-  const mode = () => props.session.state.config.find(c => c.id === "mode")?.currentValue
-  const modeName = () => currentName(props.session.state, "mode") ?? "Default"
+  const mode = () => configOption(state(), "mode")?.currentValue
+  const modeFg = () => modeColor(mode())
 
-  const [busySince, setBusySince] = createSignal<number | null>(null)
+  const [draft, setDraft] = createSignal("")
+  const [elapsed, setElapsed] = createSignal(0)
   createEffect(() => {
-    if (busy()) setBusySince(previous => previous ?? Date.now())
-    else setBusySince(null)
-  })
-  // Reads frame() so the seconds advance with the spinner clock.
-  const elapsed = () => {
-    frame()
-    const start = busySince()
-    return start === null ? 0 : Math.floor((Date.now() - start) / 1000)
-  }
-
-  const lastItem = () => props.session.state.items[props.session.state.items.length - 1]
-  const verb = () => (lastItem()?.kind === "thought" ? "Thinking" : "Working")
-
-  const statusColors = createMemo(() => {
-    const count = verb().length + 1
-    return shimmer(count, frame(), theme().muted, theme().text, 3)
+    setElapsed(0)
+    if (!busy()) return
+    const start = Date.now()
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000)
+    onCleanup(() => clearInterval(timer))
   })
 
-  const leftBorder = () =>
-    busy() ? mix(modeColor(mode()), theme().panel, 0.6 * pulse(frame(), 15)) : modeColor(mode())
+  const padding = () => props.columns >= 32 ? 2 : props.columns >= 14 ? 1 : 0
+  const inner = () => Math.max(1, props.columns - 1 - 2 * padding())
+  const roomy = () => dimensions().height >= 14
+  const rows = createMemo(() => {
+    const base = roomy() ? 2 : 1
+    const cap = Math.max(base, Math.min(props.variant === "home" ? 8 : 6, Math.floor(dimensions().height / 4)))
+    let lines = 0
+    for (const line of draft().split("\n")) {
+      // Leave a cell for the cursor at the end of an exactly full line.
+      lines += 1 + Math.floor(Bun.stringWidth(line) / inner())
+      if (lines >= cap) return cap
+    }
+    return Math.max(base, lines)
+  })
+
+  const labels = createMemo<Label[]>(() => {
+    const width = inner()
+    const mode = clipColumns(currentName(state(), "mode") ?? "Default", Math.min(18, Math.max(1, Math.floor(width / 3))))
+    const model = currentName(state(), "model")
+    const effort = width >= 25 ? currentName(state(), "thought_level") : undefined
+    const agent = props.agent && width >= 55 ? clipColumns(props.agent, 15) : undefined
+    const effortWidth = effort ? Math.min(12, Bun.stringWidth(effort)) : 0
+    const modelWidth = width - Bun.stringWidth(mode) - (model ? 3 : 0)
+      - (effort ? effortWidth + 3 : 0) - (agent ? Bun.stringWidth(agent) + 3 : 0)
+    const result: Label[] = [{ value: mode, fg: modeFg(), setting: "mode" }]
+    if (agent) result.push({ value: agent, fg: theme().muted })
+    if (model && modelWidth > 0) result.push({ value: clipColumns(model, modelWidth), fg: theme().text, setting: "model" })
+    if (effort) result.push({ value: clipColumns(effort, effortWidth), fg: theme().warning, setting: "effort" })
+    return result
+  })
 
   const text = () => textarea?.plainText ?? ""
-
-  const submit = () => {
-    const value = text().trim()
-    if (!value) return
-    textarea?.clear()
-    props.onInput("")
-    props.onSubmit(value)
+  const sync = () => {
+    const value = text()
+    setDraft(value)
+    props.onInput(value)
   }
 
-  // Prompt-level handler so submit and newline work before the textarea's own bindings.
   useKeyboard(key => {
-    if (!isPress(key) || !props.focused) return
+    if (!isPress(key) || key.defaultPrevented || !props.focused) return
+    if (isShiftEnter(key) || (key.ctrl && key.name.toLowerCase() === "j") || key.name === "linefeed") {
+      key.preventDefault()
+      textarea?.newLine()
+      sync()
+      return
+    }
     if (isEnter(key)) {
       key.preventDefault()
-      submit()
-      return
-    }
-    if (isShiftEnter(key)) {
-      key.preventDefault()
-      textarea?.newLine()
-      props.onInput(text())
-      return
-    }
-    if (key.ctrl && key.name.toLowerCase() === "j") {
-      key.preventDefault()
-      textarea?.newLine()
-      props.onInput(text())
+      const value = text().trim()
+      if (value && props.onSubmit(value)) {
+        textarea?.clear()
+        sync()
+      }
       return
     }
     if ((key.name === "up" || key.name === "down") && text() === "") {
-      key.preventDefault()
       const recalled = props.onRecall(key.name === "up" ? -1 : 1)
-      if (recalled !== undefined) {
-        textarea?.setText(recalled)
-        props.onInput(recalled)
-      }
+      if (recalled === undefined) return
+      key.preventDefault()
+      textarea?.setText(recalled)
+      sync()
     }
   })
+  onCleanup(() => props.textareaRef(undefined))
 
   return (
-    <box flexDirection="column" backgroundColor={theme().bg}>
-      <Show when={busy()}>
-        <box height={1} flexDirection="row" paddingLeft={1} flexShrink={0} backgroundColor={theme().bg}>
-          <text fg={theme().warning} wrapMode="none" flexShrink={0}>
-            {spinner(SPINNERS.dots, frame())}{" "}
+    <box flexDirection="column" width="100%" flexShrink={0}>
+      <Show when={busy() && dimensions().height >= 8}>
+        <box height={1} flexDirection="row" justifyContent="space-between" paddingLeft={padding()} flexShrink={0}>
+          <text fg={theme().muted} wrapMode="none">
+            <span style={{ fg: theme().accent }}>{spinner(SPINNERS.dots, frame())} </span>
+            {state().items.at(-1)?.kind === "thought" ? "Thinking" : "Working"}{"  "}{elapsed()}s
           </text>
-          <ColorText text={verb()} colors={statusColors()} />
-          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-            {"  "}{elapsed()}s
-          </text>
-          <box flexGrow={1} minWidth={0} />
-          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-            esc to interrupt
-          </text>
+          <Show when={props.columns >= 38}>
+            <text fg={theme().muted} wrapMode="none">esc to interrupt</text>
+          </Show>
         </box>
       </Show>
       <box
-        border={["left"]}
-        borderColor={leftBorder()}
-        backgroundColor={theme().panel}
-        paddingLeft={1}
-        paddingRight={1}
+        width="100%"
         flexDirection="column"
+        flexShrink={0}
+        border={["left"]}
+        borderStyle="heavy"
+        borderColor={modeFg()}
+        backgroundColor={theme().panel}
+        paddingLeft={padding()}
+        paddingRight={padding()}
+        paddingTop={roomy() ? 1 : 0}
+        paddingBottom={roomy() ? 1 : 0}
       >
         <textarea
           ref={element => {
             textarea = element
             props.textareaRef(element)
           }}
+          height={rows()}
+          width="100%"
+          flexShrink={0}
+          wrapMode="char"
           focused={props.focused}
-          placeholder="Ask agy anything…  / for commands"
+          placeholder={props.variant === "home" ? "Ask anything…" : undefined}
           placeholderColor={theme().muted}
+          cursorColor={theme().text}
           backgroundColor={theme().panel}
           textColor={theme().text}
           focusedBackgroundColor={theme().panel}
           focusedTextColor={theme().text}
-          keyBindings={KEY_BINDINGS}
-          onContentChange={value => {
-            const next = typeof value === "string" ? value : text()
-            props.onInput(next)
-            if (next === "/") props.onPalette()
+          onContentChange={() => {
+            sync()
+            if (props.focused && text() === "/") props.onPalette()
           }}
         />
-        <box height={1} flexDirection="row" justifyContent="flex-end">
-          <text wrapMode="none" flexShrink={0}>
-            <span style={{ fg: modeColor(mode()) }}>{modeName()}</span>
-            <span style={{ fg: theme().muted }}> · tab to switch</span>
-          </text>
+        <box height={1} flexDirection="row" flexShrink={0}>
+          <For each={labels()}>{(label, i) => (
+            <>
+              <Show when={i() > 0}><text fg={theme().muted} wrapMode="none" flexShrink={0}>{" · "}</text></Show>
+              <text fg={label.fg} wrapMode="none" flexShrink={0} onMouseUp={event => {
+                if (event.button === 0 && label.setting) props.onSettings(label.setting)
+              }}>
+                {label.value}
+              </text>
+            </>
+          )}</For>
         </box>
       </box>
     </box>

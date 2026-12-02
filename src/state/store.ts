@@ -27,8 +27,9 @@ export interface PendingPermission {
 }
 
 export interface AppState {
-  status: "starting" | "ready" | "busy" | "error"
+  status: "starting" | "ready" | "busy" | "switching" | "error"
   agentVersion: string
+  supportsSessionList: boolean
   cwd: string
   sessionId: string | null
   title: string
@@ -45,6 +46,7 @@ export function createAppStore(cwd: string) {
   const [state, setState] = createStore<AppState>({
     status: "starting",
     agentVersion: "",
+    supportsSessionList: false,
     cwd,
     sessionId: null,
     title: "New session",

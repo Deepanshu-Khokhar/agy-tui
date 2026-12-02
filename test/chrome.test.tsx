@@ -23,19 +23,19 @@ async function setup(width: number, height: number) {
   return { fake, session, t }
 }
 
-test("wide status bar shows mode, model and key hints", async () => {
+test("wide footer keeps only directory and shortcuts, with mode and model above it", async () => {
   const { t } = await setup(120, 30)
   const frame = t.captureCharFrame()
-  console.log("--- 120x30 ---\n" + frame)
-  expect(frame).toContain("Default")
-  expect(frame).toContain("Gemini 4 Neon")
-  expect(frame).toContain("ctrl+s")
+  expect(frame).toMatch(/Default[^\n]+Gemini 4 Neon/)
+  const footer = frame.split("\n").find(line => line.includes("ctrl+p commands"))
+  expect(footer).toContain("shift+tab agents")
+  expect(footer).toContain("/work")
+  expect(footer).not.toContain("Gemini 4 Neon")
 })
 
-test("narrow status bar still shows mode and model", async () => {
+test("narrow composer still shows the current mode and model", async () => {
   const { t } = await setup(80, 24)
   const frame = t.captureCharFrame()
-  console.log("--- 80x24 ---\n" + frame)
   expect(frame).toContain("Default")
   expect(frame).toContain("Gemini 4 Neon")
 })
@@ -45,7 +45,6 @@ test("busy prompt shows the interrupt hint", async () => {
   session.setState("status", "busy")
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("--- busy 120x36 ---\n" + frame)
   expect(frame).toContain("esc to interrupt")
 })
 
@@ -54,7 +53,6 @@ test("command palette marks the selected row", async () => {
   await t.mockInput.pressKey("p", { ctrl: true })
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("--- palette 120x36 ---\n" + frame)
   expect(frame).toContain("▸")
 })
 
@@ -72,7 +70,6 @@ test("permission dialog shows its options", async () => {
   await t.flush()
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("--- permission 120x36 ---\n" + frame)
   expect(frame).toContain("Permission required")
   expect(frame).toContain("[a] Allow once")
   expect(frame).toContain("[A] Always allow")
@@ -89,12 +86,13 @@ test("busy timer counts up", async () => {
   expect(t.captureCharFrame()).toMatch(/Working\s+1s/)
 })
 
-test("status bar keeps the model name when the sidebar takes space", async () => {
+test("conversation composer stays at the bottom with room for mode and model", async () => {
   const { session, t } = await setup(120, 30)
+  session.addUser("Hello from the transcript")
   session.setState("context", { used: 61_000, size: 200_000 })
   await t.renderOnce()
   const lines = t.captureCharFrame().split("\n")
-  const bar = lines.find(line => line.includes("▐Default▌"))!
-  console.log("--- status bar with sidebar ---\n" + bar)
-  expect(bar).toContain("Gemini 4 Neon")
+  expect(lines.findIndex(line => line.includes("Hello from the transcript"))).toBeLessThan(6)
+  expect(lines.findIndex(line => /Default[^\n]+Gemini 4 Neon/.test(line))).toBeGreaterThan(23)
+  expect(lines.some(line => line.includes("Context"))).toBe(true)
 })

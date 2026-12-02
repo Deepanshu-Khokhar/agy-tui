@@ -9,6 +9,17 @@ Default to using Bun instead of Node.js.
 - Use `bunx <package> <command>` instead of `npx <package> <command>`
 - Bun automatically loads .env, so don't use dotenv.
 
+## Terminal UI
+
+Keep the OpenCode-style split layout quiet: the home screen centers a wide
+composer under the AGY wordmark, and a conversation docks it at the bottom.
+Only show the session and context rails where there is room. Keep the full
+model catalog and other controls in dialogs, not on the home screen.
+
+Use the installed Antigravity CLI as the source of truth for auth, models,
+tools, and permissions. Google's public CLI repo has docs and examples, not
+the implementation; integrate through its supported `agy acp` interface.
+
 ## APIs
 
 - `Bun.serve()` supports WebSockets, HTTPS, and routes. Don't use `express`.

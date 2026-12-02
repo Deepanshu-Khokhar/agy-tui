@@ -1,19 +1,19 @@
-// Full-screen app shell: header, home or transcript, prompt, status bar,
-// sidebar, dialogs and global keybindings. All state comes from the session contract.
-import { Show, createMemo, createSignal } from "solid-js"
+// The same composer is centered at home and docked below the conversation.
+import { Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { SessionSummary } from "../acp/types"
 import type { Session } from "../state/session"
 import { commandLabel, localCommands } from "./commands"
 import type { ConfigId } from "./config"
-import { Header } from "./Header"
 import { BootScreen, Home } from "./Home"
 import { Prompt } from "./Prompt"
-import { SIDEBAR_WIDTH, sidebarVisible } from "./layout"
+import { shellLayout } from "./layout"
+import { SessionRail } from "./SessionRail"
 import { Sidebar } from "./Sidebar"
 import { StatusBar } from "./StatusBar"
 import { Transcript } from "./transcript"
+import { AgentsDialog } from "./dialogs/AgentsDialog"
 import { PermissionDialog } from "./dialogs/PermissionDialog"
 import { SelectDialog, type SelectItem } from "./dialogs/SelectDialog"
 import { SettingsDialog, type SettingsTab } from "./dialogs/SettingsDialog"
@@ -21,19 +21,20 @@ import { MODE_ORDER, THOUGHT_ORDER, cycle, isCtrl, isEscape, isPress } from "./k
 import { animations, setAnimations, setSidebar, sidebar } from "./prefs"
 import { theme } from "./theme"
 
-type DialogKind = "palette" | "sessions" | "settings"
+type DialogKind = "palette" | "sessions" | "settings" | "agents" | "add-agent"
 
 interface DialogState {
   seq: number
   kind: DialogKind
   sessions?: SessionSummary[]
+  error?: string
   tab?: SettingsTab
 }
 
 
 const LOCAL_PREFIX = "local:"
 const AGY_PREFIX = "agy:"
-const LOADING_ID = "__loading"
+const SESSION_PREFIX = "session:"
 
 const relativeTime = (iso: string | undefined): string => {
   if (!iso) return ""
@@ -50,19 +51,41 @@ const relativeTime = (iso: string | undefined): string => {
   return new Date(time).toLocaleDateString()
 }
 
-export function App(props: { session: Session; onQuit?: () => void }) {
+export function App(props: { session: Session; agent?: string; onQuit?: () => void }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const state = () => props.session.state
-  const showSidebar = () => sidebarVisible(dimensions().width)
+  const inSession = createMemo(() => state().items.length > 0)
+  const layout = createMemo(() => shellLayout(dimensions().width, dimensions().height, inSession(), sidebar()))
+  const railVisible = createMemo(() => layout().left > 0)
 
   const [text, setText] = createSignal("")
   const [history, setHistory] = createSignal<string[]>([])
   const [historyIndex, setHistoryIndex] = createSignal(-1)
   const [dialog, setDialog] = createSignal<DialogState | null>(null)
+  const [sessions, setSessions] = createSignal<SessionSummary[]>([])
+  const blocked = () => !!dialog() || !!state().permission
+  const canSwitch = () => state().status === "ready" && !blocked()
 
   let prompt: TextareaRenderable | undefined
   let seq = 0
+  let pendingSessions: Promise<SessionSummary[]> | undefined
+
+  const refreshSessions = () => {
+    pendingSessions ??= props.session.actions.listSessions()
+      .then(list => {
+        const time = (summary: SessionSummary) => Date.parse(summary.updatedAt ?? "") || 0
+        const sorted = [...list].sort((a, b) => time(b) - time(a))
+        setSessions(sorted)
+        return sorted
+      })
+      .finally(() => { pendingSessions = undefined })
+    return pendingSessions
+  }
+
+  createEffect(on([railVisible, () => state().sessionId, () => state().title], ([visible, id]) => {
+    if (visible && id && state().supportsSessionList) void refreshSessions().catch(() => {})
+  }))
 
   const quit = () => {
     if (props.onQuit) {
@@ -84,6 +107,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     prompt?.setText(value)
     prompt?.focus()
     setText(value)
+    setHistoryIndex(-1)
   }
 
   const open = (kind: DialogKind, tab?: SettingsTab): DialogState => {
@@ -93,23 +117,38 @@ export function App(props: { session: Session; onQuit?: () => void }) {
   }
 
   const openSettings = (tab: SettingsTab = "model") => {
-    if (state().permission) return
+    if (blocked() || (state().status !== "ready" && state().status !== "busy")) return
     open("settings", tab)
   }
 
   const openPalette = () => {
-    if (dialog() || state().permission) return
+    if (blocked() || state().status === "switching") return
     open("palette")
   }
 
+  const openAgents = (create = false) => {
+    if (!canSwitch()) return
+    open(create ? "add-agent" : "agents")
+  }
+
+  const newSession = async () => {
+    if (canSwitch() && await props.session.actions.newSession()) clearPrompt()
+  }
+
+  const loadSession = async (sessionId: string) => {
+    if (canSwitch() && await props.session.actions.load(sessionId)) clearPrompt()
+  }
+
   const openSessions = async () => {
+    if (!canSwitch()) return
     const current = open("sessions")
     try {
-      const sessions = await props.session.actions.listSessions()
+      const sessions = await refreshSessions()
       if (dialog()?.seq === current.seq) setDialog({ ...current, sessions })
     } catch (error) {
-      if (dialog()?.seq === current.seq) setDialog(null)
-      props.session.addNotice(error instanceof Error ? error.message : String(error), "error")
+      if (dialog()?.seq === current.seq) {
+        setDialog({ ...current, error: error instanceof Error ? error.message : String(error) })
+      }
     }
   }
 
@@ -138,16 +177,15 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     switch (current.kind) {
       case "palette":
         return commandItems()
-      case "settings":
-        return []
       case "sessions":
-        if (!current.sessions) return [{ id: LOADING_ID, label: "Loading sessions…" }]
-        return current.sessions.map(summary => ({
-          id: summary.sessionId,
+        return (current.sessions ?? []).map(summary => ({
+          id: SESSION_PREFIX + summary.sessionId,
           label: summary.title ?? summary.sessionId,
           description: summary.cwd,
           hint: relativeTime(summary.updatedAt),
         }))
+      default:
+        return []
     }
   })
 
@@ -177,11 +215,16 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     setDialog(null)
     switch (name) {
       case "new":
-        clearPrompt()
-        void props.session.actions.newSession()
+        void newSession()
         return
       case "sessions":
         void openSessions()
+        return
+      case "custom-agents":
+        openAgents()
+        return
+      case "add-agent":
+        openAgents(true)
         return
       case "model":
       case "effort":
@@ -195,13 +238,12 @@ export function App(props: { session: Session; onQuit?: () => void }) {
         return
       case "animations":
         setAnimations(!animations())
-        props.session.addNotice(`Animations ${animations() ? "on" : "off"}`)
         return
       case "sidebar":
         setSidebar(!sidebar())
         return
       case "clear":
-        props.session.clearTranscript()
+        if (state().status === "ready") props.session.clearTranscript()
         return
       case "quit":
         quit()
@@ -211,7 +253,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
 
   const pick = (item: SelectItem) => {
     const current = dialog()
-    if (!current || item.id === LOADING_ID) return
+    if (!current || state().permission) return
 
     if (current.kind === "palette") {
       if (item.id.startsWith(LOCAL_PREFIX)) {
@@ -224,15 +266,23 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     }
 
     setDialog(null)
-    if (current.kind === "sessions") void props.session.actions.load(item.id)
+    if (current.kind === "sessions" && item.id.startsWith(SESSION_PREFIX)) {
+      void loadSession(item.id.slice(SESSION_PREFIX.length))
+    }
   }
 
   const submit = (value: string) => {
-    if (!state().sessionId) return
+    if (!canSwitch() || !state().sessionId) return false
+    const command = localCommands.find(command => commandLabel(command) === value)
+    if (command) {
+      runLocal(command.name)
+      return true
+    }
     setHistory(items => [...items, value])
     setHistoryIndex(-1)
     setText("")
     void props.session.actions.send(value)
+    return true
   }
 
   const recall = (direction: -1 | 1): string | undefined => {
@@ -263,9 +313,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
   }
 
   useKeyboard(key => {
-    if (!isPress(key)) return
-    if (state().permission) return
-    if (dialog()) return
+    if (!isPress(key) || blocked()) return
 
     if (isEscape(key)) {
       if (state().status === "busy") {
@@ -291,7 +339,8 @@ export function App(props: { session: Session; onQuit?: () => void }) {
 
     if (key.name === "tab") {
       key.preventDefault()
-      cycleConfig("mode", MODE_ORDER, key.shift ? -1 : 1)
+      if (key.shift) openAgents()
+      else cycleConfig("mode", MODE_ORDER)
       return
     }
 
@@ -303,8 +352,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
 
     if (isCtrl(key, "n")) {
       key.preventDefault()
-      clearPrompt()
-      void props.session.actions.newSession()
+      void newSession()
       return
     }
 
@@ -326,29 +374,62 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     }
   })
 
+  const closing = () => setDialog(null)
+  const agentsOpen = () => !state().permission && (dialog()?.kind === "agents" || dialog()?.kind === "add-agent")
+
   return (
     <box width="100%" height="100%" flexDirection="column" backgroundColor={theme().bg}>
       <Show when={state().status === "error"} fallback={
         <Show when={state().status === "starting"} fallback={
-          <box flexGrow={1} flexDirection="row">
-            <box flexGrow={1} flexDirection="column">
-              <Header session={props.session} />
-              <Show when={state().items.length > 0} fallback={<Home session={props.session} />}>
-                <Transcript session={props.session} />
+          <box flexGrow={1} minHeight={0} flexDirection="row">
+            <Show when={railVisible()}>
+              <SessionRail session={props.session} sessions={sessions()} width={layout().left}
+                onNew={newSession} onSelect={loadSession} />
+            </Show>
+            <box
+              flexGrow={1}
+              minWidth={0}
+              minHeight={0}
+              flexDirection="column"
+              alignItems="center"
+              paddingLeft={layout().inset}
+              paddingRight={layout().inset}
+              paddingBottom={inSession() && dimensions().height >= 12 ? 1 : 0}
+            >
+              <Show when={inSession()} fallback={<>
+                <box flexGrow={1} minHeight={0} />
+                <Show when={dimensions().height >= 15 && layout().composer >= 12}>
+                  <box flexShrink={0} marginBottom={dimensions().height >= 24 ? 2 : 1}>
+                    <Home />
+                  </box>
+                </Show>
+              </>}>
+                <box flexGrow={1} minHeight={0} width="100%" flexDirection="column" paddingTop={dimensions().height >= 16 ? 1 : 0}>
+                  <Transcript session={props.session} width={layout().content} />
+                </box>
               </Show>
-              <Prompt
-                session={props.session}
-                focused={!dialog() && !state().permission}
-                textareaRef={element => (prompt = element)}
-                onInput={setText}
-                onPalette={openPalette}
-                onRecall={recall}
-                onSubmit={submit}
-              />
-              <StatusBar session={props.session} />
+              <box width={layout().composer} minWidth={0} flexShrink={0} flexDirection="column"
+                gap={dimensions().height >= 16 ? 1 : 0}>
+                <Prompt
+                  session={props.session}
+                  variant={inSession() ? "session" : "home"}
+                  columns={layout().composer}
+                  agent={props.agent}
+                  focused={!blocked() && state().status !== "switching"}
+                  textareaRef={element => (prompt = element)}
+                  onInput={setText}
+                  onPalette={openPalette}
+                  onRecall={recall}
+                  onSubmit={submit}
+                  onSettings={openSettings}
+                />
+                <StatusBar session={props.session} columns={layout().composer} showContext={inSession() && !layout().right}
+                  onAgents={openAgents} onPalette={openPalette} />
+              </box>
+              <Show when={!inSession()}><box flexGrow={1} minHeight={0} /></Show>
             </box>
-            <Show when={showSidebar()}>
-              <Sidebar session={props.session} width={SIDEBAR_WIDTH} />
+            <Show when={layout().right > 0}>
+              <Sidebar session={props.session} width={layout().right} />
             </Show>
           </box>
         }>
@@ -380,23 +461,28 @@ export function App(props: { session: Session; onQuit?: () => void }) {
         <PermissionDialog session={props.session} />
       </Show>
 
-      <Show when={dialog()?.kind === "settings"}>
+      <Show when={!state().permission && dialog()?.kind === "settings"}>
         <SettingsDialog
           session={props.session}
           tab={dialog()?.tab ?? "model"}
           resetKey={String(dialog()?.seq ?? "")}
-          onClose={() => setDialog(null)}
+          onClose={closing}
         />
       </Show>
 
-      <Show when={dialog() && dialog()?.kind !== "settings"}>
+      <Show when={agentsOpen()}>
+        <AgentsDialog cwd={state().cwd} create={dialog()?.kind === "add-agent"} onClose={closing} />
+      </Show>
+
+      <Show when={!state().permission && (dialog()?.kind === "palette" || dialog()?.kind === "sessions")}>
         <SelectDialog
           title={dialogTitle()}
           items={dialogItems()}
           placeholder={dialogPlaceholder()}
+          emptyText={dialog()?.kind === "sessions" ? dialog()?.error ?? (dialog()?.sessions ? "No matching sessions" : "Loading sessions…") : undefined}
           resetKey={String(dialog()?.seq ?? "")}
           onSelect={pick}
-          onClose={() => setDialog(null)}
+          onClose={closing}
         />
       </Show>
     </box>

@@ -1,18 +1,21 @@
 #!/usr/bin/env bun
 // Entry point: parse argv, create the ACP session, render the app and connect.
 import { render } from "@opentui/solid"
+import { spawnAgy } from "./acp/client"
+import { isAgentId } from "./agents"
 import { createSession } from "./state/session"
 import { App } from "./ui/App"
 import { loadPrefs, setAnimations } from "./ui/prefs"
 import { setTheme, theme, themes } from "./ui/theme"
 
-const USAGE = `agy-tui — terminal UI for agy acp
+const USAGE = `agy-tui — terminal UI for Antigravity CLI
 
 Usage: agy-tui [options]
 
 Options:
   -c, --continue       Resume the most recent session in this directory
   -r, --resume <id>    Resume a session by id
+      --agent <name>   Launch with a native Antigravity primary agent
       --theme <name>   Color theme (${Object.keys(themes).join(", ")})
       --no-anim        Turn animations off (saved for next time)
   -h, --help           Show this help`
@@ -20,6 +23,7 @@ Options:
 interface CliArgs {
   continue: boolean
   resume?: string
+  agent?: string
   theme?: string
   noAnim: boolean
   help: boolean
@@ -43,6 +47,10 @@ function parseArgs(argv: string[]): CliArgs | string {
       const value = arg.slice("--resume=".length)
       if (!value) return "Missing value for --resume"
       args.resume = value
+    } else if (arg === "--agent" || arg.startsWith("--agent=")) {
+      const value = arg === "--agent" ? argv[++i] : arg.slice("--agent=".length)
+      if (!value || !isAgentId(value)) return "--agent needs a name of 1–64 letters, digits, hyphens or underscores, starting with a letter or digit."
+      args.agent = value
     } else if (arg === "--theme") {
       const value = argv[++i]
       if (!value || value.startsWith("-")) return "Missing value for --theme"
@@ -103,8 +111,8 @@ async function main() {
     process.exit(1)
   }
 
-  const session = createSession(process.cwd())
-  await render(() => <App session={session} />, {
+  const session = createSession(process.cwd(), spawnAgy(parsed.agent ? ["--agent", parsed.agent] : []))
+  await render(() => <App session={session} agent={parsed.agent} />, {
     exitOnCtrlC: false,
     backgroundColor: theme().bg,
     useKittyKeyboard: { disambiguate: true, alternateKeys: true },

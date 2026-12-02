@@ -2,6 +2,7 @@
 import type {
   ConfigOption,
   ContentBlock,
+  InitializeResult,
   NewSessionResult,
   PermissionOutcome,
   PermissionRequest,
@@ -117,7 +118,7 @@ export class AcpClient {
   }
 
   initialize() {
-    return this.request<{ agentInfo?: { name: string; version: string } }>("initialize", {
+    return this.request<InitializeResult>("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     })

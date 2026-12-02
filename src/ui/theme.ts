@@ -30,6 +30,28 @@ export interface Theme {
 export type ColorToken = Exclude<keyof Theme, "name" | "gradient">
 
 export const themes: Record<string, Theme> = {
+  forest: {
+    name: "forest",
+    bg: "#101f1a",
+    panel: "#192e25",
+    element: "#243d31",
+    border: "#3a5142",
+    borderActive: "#c4cc96",
+    text: "#d1d8ad",
+    muted: "#94a680",
+    primary: "#f2826d",
+    secondary: "#adc4d0",
+    accent: "#8fc6a9",
+    success: "#91c490",
+    warning: "#efd381",
+    error: "#ffa093",
+    info: "#9bc3ca",
+    diffAdd: "#a8d1a1",
+    diffAddBg: "#203a2a",
+    diffDel: "#ffb3a8",
+    diffDelBg: "#3b2625",
+    gradient: ["#879b76", "#a8b58a", "#c7cf9c"],
+  },
   antigravity: {
     name: "antigravity",
     bg: "#0b0e14",
@@ -230,9 +252,10 @@ export const themes: Record<string, Theme> = {
   },
 }
 
-const [current, setCurrent] = createSignal<Theme>(themes.antigravity)
+const [current, setCurrent] = createSignal<Theme>(themes.forest)
 export const theme = current
 export const setTheme = (name: string) => {
+  if (!Object.hasOwn(themes, name)) return false
   const t = themes[name]
   if (t) setCurrent(t)
   return !!t

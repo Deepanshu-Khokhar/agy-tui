@@ -8,43 +8,40 @@ import { unifiedDiff } from "../src/ui/transcript/diff"
 import { cleanCommandOutput, relativePath, thoughtPreview } from "../src/ui/transcript/format"
 import { fakeAgent } from "./fake-agent"
 
-const cleanups: (() => void)[] = []
-afterEach(() => {
-  while (cleanups.length > 0) cleanups.pop()!()
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!()
+  setAnimations(true)
 })
 
 async function idleSession() {
   const fake = fakeAgent()
   const s = createSession("/work", fake.transport)
+  cleanups.push(() => s.actions.quit())
   await s.actions.start()
   return s
 }
 
+async function renderTranscript(session: Awaited<ReturnType<typeof idleSession>>, width: number, height: number) {
+  const t = await testRender(() => <Transcript session={session} />, { width, height })
+  cleanups.push(() => t.dispose())
+  await t.renderOnce()
+  return t
+}
+
 test("transcript renders the recorded edit-and-shell turn", async () => {
-  const fake = fakeAgent()
-  const s = createSession("/work", fake.transport)
-  await s.actions.start()
+  const s = await idleSession()
   await s.actions.send("edit a.txt")
 
-  const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 40 })
-  cleanups.push(() => {
-    t.dispose()
-    s.actions.quit()
-  })
-  try {
-    await t.renderOnce()
-    await t.renderOnce()
-    const frame = t.captureCharFrame()
-    console.log(frame)
-    expect(frame).toContain("edit a.txt")
-    expect(frame).toContain("a.txt")
-    expect(frame).toContain("line 2")
-    expect(frame).toContain("wc -l a.txt")
-    expect(frame).toContain("2 a.txt")
-    expect(frame).toContain("Replaced")
-  } finally {
-    t.dispose()
-  }
+  const t = await renderTranscript(s, 100, 40)
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  expect(frame).toContain("edit a.txt")
+  expect(frame).toContain("a.txt")
+  expect(frame).toContain("line 2")
+  expect(frame).toContain("wc -l a.txt")
+  expect(frame).toContain("2 a.txt")
+  expect(frame).toContain("Replaced")
 })
 
 test("unifiedDiff writes a valid replacement hunk", () => {
@@ -108,8 +105,7 @@ test("a running tool shows a dots-spinner glyph and a completed tool shows ✓",
       tool: { toolCallId: "done", kind: "execute", status: "completed", title: "wc -l a.txt" },
     },
   ])
-  const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 24 })
-  await t.renderOnce()
+  const t = await renderTranscript(s, 100, 24)
   const frame = t.captureCharFrame()
   expect(SPINNERS.dots.some(glyph => frame.includes(glyph))).toBe(true)
   expect(frame).toContain("✓")
@@ -132,8 +128,7 @@ test("a plan shows progress as 2/5 and a 10-cell bar", async () => {
       ],
     },
   ])
-  const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 24 })
-  await t.renderOnce()
+  const t = await renderTranscript(s, 100, 24)
   const frame = t.captureCharFrame()
   expect(frame).toContain("Plan")
   expect(frame).toContain("2/5")
@@ -144,34 +139,30 @@ test("a plan shows progress as 2/5 and a 10-cell bar", async () => {
 
 test("with animations off the stream markers render a clean static frame", async () => {
   setAnimations(false)
-  try {
-    const s = await idleSession()
-    s.setState({
-      status: "busy",
-      items: [
-        { kind: "user", id: "u", text: "hi" },
-        { kind: "assistant", id: "a", text: "working" },
-        {
-          kind: "tool",
-          id: "t",
-          tool: { toolCallId: "t", kind: "read", status: "in_progress", title: "a.txt" },
-        },
-      ],
-    })
-    const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 20 })
-    await t.renderOnce()
-    const frame = t.captureCharFrame()
-    expect(frame).toContain("◆ agy")
-    expect(frame).toContain("working")
-    expect(frame).toContain("a.txt")
-  } finally {
-    setAnimations(true)
-  }
+  const s = await idleSession()
+  s.setState({
+    status: "busy",
+    items: [
+      { kind: "user", id: "u", text: "hi" },
+      { kind: "assistant", id: "a", text: "working" },
+      {
+        kind: "tool",
+        id: "t",
+        tool: { toolCallId: "t", kind: "read", status: "in_progress", title: "a.txt" },
+      },
+    ],
+  })
+  const t = await renderTranscript(s, 100, 20)
+  const frame = t.captureCharFrame()
+  expect(frame).not.toContain("◆ agy")
+  expect(frame).toContain("working")
+  expect(frame).toContain("a.txt")
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toBe(frame)
 })
 
-test("transcript captures frames at 120x36 and 80x24", async () => {
+test("transcript preserves the turn at 120x36 and 80x24", async () => {
   const s = await idleSession()
-  await s.actions.send("edit a.txt")
   s.setState("items", [
     { kind: "user", id: "u", text: "edit a.txt" },
     {
@@ -182,28 +173,49 @@ test("transcript captures frames at 120x36 and 80x24", async () => {
     { kind: "assistant", id: "a", text: "Done — replaced the line." },
   ])
   for (const [width, height] of [[120, 36], [80, 24]] as const) {
-    const t = await testRender(() => <Transcript session={s} />, { width, height })
-    await t.renderOnce()
-    await t.renderOnce()
-    console.log(`--- ${width}x${height} ---\n${t.captureCharFrame()}`)
-    t.dispose()
+    const t = await renderTranscript(s, width, height)
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("edit a.txt")
+    expect(frame).toContain("wc -l a.txt")
+    expect(frame).toContain("Done — replaced the line.")
   }
 })
-test("agy header appears once per reply even with tools between text blocks", async () => {
-  const { createAppStore } = await import("../src/state/store")
-  const { testRender } = await import("@opentui/solid")
-  const { Transcript } = await import("../src/ui/transcript")
-  const store = createAppStore("/work")
-  store.addUser("do it")
-  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Looking." } })
-  store.applyUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute", status: "completed" })
-  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } })
-  store.addUser("again")
-  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Sure." } })
-  const session = { state: store.state } as any
-  const t = await testRender(() => <Transcript session={session} />, { width: 80, height: 30 })
+
+test("streamed replies and intervening tools stay in order without repeated headers", async () => {
+  const session = await idleSession()
+  session.addUser("do it")
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Looking" } })
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " now." } })
+  session.applyUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read notes", kind: "read", status: "completed" })
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } })
+  session.addUser("again")
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Sure." } })
+  const t = await renderTranscript(session, 80, 30)
+  expect(t.captureCharFrame()).toMatch(/do it[\s\S]+Looking now\.[\s\S]+Read notes[\s\S]+Done\.[\s\S]+again[\s\S]+Sure\./)
+  expect(t.captureCharFrame()).not.toContain("◆ agy")
+})
+
+test("a completed thought is collapsed and can be opened and closed", async () => {
+  const session = await idleSession()
+  session.addUser("hi")
+  session.setState("status", "busy")
+  session.applyUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Check the wording." } })
+  const t = await renderTranscript(session, 80, 24)
+  expect(t.captureCharFrame()).toContain("Thinking…")
+  expect(t.captureCharFrame()).toContain("Check the wording.")
+
+  session.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello!" } })
+  session.setState("status", "ready")
   await t.renderOnce()
-  const frame = t.captureCharFrame()
-  t.renderer.destroy()
-  expect(frame.match(/◆ agy/g)?.length).toBe(2)
+  const lines = t.captureCharFrame().split("\n")
+  const y = lines.findIndex(line => line.includes("+ 1 thought"))
+  expect(y).toBeGreaterThanOrEqual(0)
+  expect(lines.join("\n")).not.toContain("Check the wording.")
+  const x = lines[y].indexOf("+ 1 thought")
+  await t.mockMouse.click(x + 1, y)
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toContain("Check the wording.")
+  await t.mockMouse.click(x + 1, y)
+  await t.renderOnce()
+  expect(t.captureCharFrame()).not.toContain("Check the wording.")
 })

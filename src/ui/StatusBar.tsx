@@ -1,9 +1,7 @@
-// Bottom status line: mode pill, model, effort meter, context bar and key hints.
-import { useTerminalDimensions } from "@opentui/solid"
+// A quiet line beneath the composer. Session settings live in the composer itself.
+import { Show } from "solid-js"
 import type { Session } from "../state/session"
-import { gradient, mix } from "./anim"
-import { mainWidth } from "./layout"
-import { configOption, currentName, effortLevel, effortMeter, modelFamily } from "./config"
+import { clipColumns } from "./text"
 import { theme } from "./theme"
 
 export function modeColor(mode: string | undefined): string {
@@ -20,10 +18,7 @@ export function modeColor(mode: string | undefined): string {
 }
 
 function compact(n: number): string {
-  const trim = (value: number) => {
-    const rounded = Math.round(value * 10) / 10
-    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
-  }
+  const trim = (value: number) => String(Math.round(value * 10) / 10)
   if (n >= 1_000_000_000) return trim(n / 1_000_000_000) + "B"
   if (n >= 1_000_000) return trim(n / 1_000_000) + "M"
   if (n >= 1_000) return trim(n / 1_000) + "K"
@@ -32,90 +27,55 @@ function compact(n: number): string {
 
 export function formatContext(used: number, size: number): string | undefined {
   if (!size) return undefined
-  const pct = Math.round((used / size) * 100)
-  return `${compact(used)} / ${compact(size)} (${pct}%)`
+  return `${compact(used)} / ${compact(size)} (${Math.round((used / size) * 100)}%)`
 }
 
-const HINTS = "ctrl+s settings  ctrl+p commands"
-
-/** The context bar fills from success through warning to error as usage grows. */
-function contextColor(ratio: number): string {
-  const t = theme()
-  if (ratio >= 1) return t.error
-  if (ratio >= 0.75) return mix(t.warning, t.error, (ratio - 0.75) / 0.25)
-  if (ratio >= 0.5) return mix(t.success, t.warning, (ratio - 0.5) / 0.25)
-  return t.success
+function displayPath(cwd: string, columns: number): string {
+  const home = process.env.HOME
+  const path = home && (cwd === home || cwd.startsWith(home + "/")) ? "~" + cwd.slice(home.length) : cwd
+  return clipColumns(path, columns, true)
 }
 
-function ContextBar(props: { used: number; size: number }) {
-  const cells = () => {
-    const ratio = props.size ? Math.min(1, props.used / props.size) : 0
-    const filled = Math.round(ratio * 8)
-    return Array.from({ length: 8 }, (_, i) => ({
-      char: i < filled ? "▰" : "▱",
-      color: contextColor((i + 0.5) / 8),
-    }))
-  }
-  return (
-    <text wrapMode="none" flexShrink={0}>
-      {cells().map(cell => (
-        <span style={{ fg: cell.color }}>{cell.char}</span>
-      ))}
-    </text>
-  )
-}
-
-export function StatusBar(props: { session: Session }) {
-  const dimensions = useTerminalDimensions()
+export function StatusBar(props: {
+  session: Session
+  columns: number
+  showContext: boolean
+  onAgents: () => void
+  onPalette: () => void
+}) {
   const state = () => props.session.state
-  const mode = () => configOption(state(), "mode")?.currentValue
-  const modeName = () => currentName(state(), "mode") ?? "Default"
-  const model = () => currentName(state(), "model")
-  const modelId = () => configOption(state(), "model")?.currentValue ?? ""
-  const family = () => modelFamily(modelId())
-  const effort = () => effortLevel(state())
-  const context = () => formatContext(state().context.used, state().context.size)
-  // Measured on the main column: the sidebar takes its own width out of the terminal.
-  const showHints = () => mainWidth(dimensions) >= 100
-  const showNumbers = () => mainWidth(dimensions) >= 85
-  const effortColors = () => gradient(theme().gradient, Math.max(1, effort().count))
-
+  const context = () => props.showContext && formatContext(state().context.used, state().context.size)
+  const switching = () => state().status === "switching"
+  const showAgents = () => state().status === "ready" && props.columns >= (context() ? 73 : 49)
+  const showPath = () => !switching() && props.columns >= (context() ? 57 : 30)
   return (
-    <box height={1} flexDirection="row" paddingLeft={1} paddingRight={1} gap={1} backgroundColor={theme().bg}>
-      <text wrapMode="none" flexShrink={0}>
-        <span style={{ fg: modeColor(mode()), bg: theme().bg }}>▐</span>
-        <span style={{ fg: theme().bg, bg: modeColor(mode()) }}>
-          <strong>{modeName()}</strong>
-        </span>
-        <span style={{ fg: modeColor(mode()), bg: theme().bg }}>▌</span>
-      </text>
-      <text fg={theme().text} wrapMode="none" flexShrink={0}>
-        {model() ?? "—"}
-        <span style={{ fg: theme().muted }}> {family()}</span>
-      </text>
-      <text wrapMode="none" flexShrink={0}>
-        <span style={{ fg: theme().muted }}>effort </span>
-        {Array.from(effortMeter(effort().level, effort().count)).map((cell, i) => (
-          <span style={{ fg: effortColors()[i] ?? theme().primary }}>{cell}</span>
-        ))}
-        <span style={{ fg: theme().text }}> {currentName(state(), "thought_level") ?? "—"}</span>
-      </text>
-      <box flexGrow={1} minWidth={0} />
-      {state().context.size > 0 ? (
-        <>
-          <ContextBar used={state().context.used} size={state().context.size} />
-          {showNumbers() ? (
-            <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-              {context()}
-            </text>
-          ) : null}
-        </>
-      ) : null}
-      {showHints() ? (
+    <box height={1} flexShrink={0} width="100%" flexDirection="row" gap={2}>
+      <Show when={showPath()}>
         <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-          {HINTS}
+          {displayPath(state().cwd, Math.max(8, Math.min(30, props.columns - (context() ? 61 : 39))))}
         </text>
-      ) : null}
+      </Show>
+      <box flexGrow={1} minWidth={0} />
+      <Show when={switching() && props.columns >= 19}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0}>Switching session…</text>
+      </Show>
+      <Show when={!switching() && context() && props.columns >= 41}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0}>{context()}</text>
+      </Show>
+      <Show when={showAgents()}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0} onMouseUp={event => {
+          if (event.button === 0) props.onAgents()
+        }}>
+          <span style={{ fg: theme().text }}>shift+tab</span> agents
+        </text>
+      </Show>
+      <Show when={!switching()}>
+        <text fg={theme().muted} wrapMode="none" flexShrink={0} onMouseUp={event => {
+          if (event.button === 0) props.onPalette()
+        }}>
+          <span style={{ fg: theme().text }}>ctrl+p</span>{props.columns >= 24 ? " commands" : ""}
+        </text>
+      </Show>
     </box>
   )
 }

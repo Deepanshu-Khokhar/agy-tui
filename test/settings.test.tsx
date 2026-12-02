@@ -30,7 +30,6 @@ test("ctrl+s opens Settings with every model", async () => {
   await t.mockInput.pressKey("s", { ctrl: true })
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("=== SETTINGS 120x36 ===\n" + frame)
   expect(frame).toContain("Settings")
   expect(frame).toContain("Gemini 4 Neon")
   expect(frame).toContain("Gemini 4 Carbon")
@@ -45,7 +44,6 @@ test("ctrl+s opens Settings with every model", async () => {
   await narrow.t.mockInput.pressKey("s", { ctrl: true })
   await narrow.t.renderOnce()
   const narrowFrame = narrow.t.captureCharFrame()
-  console.log("=== SETTINGS 80x24 ===\n" + narrowFrame)
   expect(narrowFrame).toContain("Settings")
   expect(narrowFrame).toContain("Model")
 })
@@ -57,7 +55,6 @@ test("right arrow opens Effort with Extra", async () => {
   await t.mockInput.pressArrow("right")
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("=== EFFORT 120x36 ===\n" + frame)
   expect(frame).toContain("Extra")
   expect(frame).toContain("maximum reasoning, slower")
 })
@@ -101,7 +98,6 @@ test("interface toggle flips animations and restores cleanly", async () => {
   await t.mockInput.pressKey("5")
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("=== INTERFACE 120x36 ===\n" + frame)
   expect(frame).toContain("Animations")
   expect(frame).toContain("Sidebar")
   await t.mockInput.pressEnter()
@@ -110,29 +106,14 @@ test("interface toggle flips animations and restores cleanly", async () => {
   expect(animations()).toBe(before)
 })
 
-test("sidebar shows models at 120 columns but not at 100", async () => {
-  const wide = await setup(120, 36)
-  await wide.t.renderOnce()
-  const wideFrame = wide.t.captureCharFrame()
-  console.log("=== SIDEBAR 120x36 ===\n" + wideFrame)
-  expect(wideFrame).toContain("MODELS")
-  expect(wideFrame).toContain("Claude Opus 5.5")
-
-  const narrow = await setup(100, 30)
-  await narrow.t.renderOnce()
-  const narrowFrame = narrow.t.captureCharFrame()
-  console.log("=== NO SIDEBAR 100x30 ===\n" + narrowFrame)
-  expect(narrowFrame).not.toContain("MODELS")
-})
-
 test("keys tab lists each shortcut with what it does", async () => {
   const { t } = await setup(120, 40)
   await t.mockInput.pressKey("s", { ctrl: true })
   await t.mockInput.pressKey("6")
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("--- keys tab ---\n" + frame)
   expect(frame).toMatch(/ctrl\+b\s+sidebar/)
+  expect(frame).toMatch(/shift\+tab\s+custom agents/i)
   expect(frame).toMatch(/esc\s+interrupt or close/)
 })
 
@@ -150,26 +131,22 @@ test("tab underline lands under the active tab", async () => {
   expect(under.slice(label - 3, label)).not.toContain("━")
 })
 
-test("sidebar context bar fills in a visible color", async () => {
+test("wide conversations show measured context in the right pane; smaller ones use the footer", async () => {
   const { session, t } = await setup(120, 40)
+  session.addUser("Hello")
   session.setState("context", { used: 50_000, size: 100_000 })
   await t.renderOnce()
-  const frame = t.captureCharFrame()
-  console.log("--- sidebar 120x40 ---\n" + frame)
-  const lines = frame.split("\n")
-  // The context bar is the only row with both filled and empty cells (the home logo has no ░).
-  const row = lines.findIndex(line => line.includes("█") && line.includes("░"))
-  expect(row).toBeGreaterThan(-1)
-  const fgAt = (column: number) => {
-    let x = 0
-    for (const span of t.captureSpans().lines[row].spans as any[]) {
-      if (column < x + span.text.length) return Array.from(span.fg.buffer as ArrayLike<number>)
-      x += span.text.length
-    }
-  }
-  // Filled and empty cells must differ, or the bar shows nothing.
-  expect(fgAt(lines[row].lastIndexOf("█"))).not.toEqual(fgAt(lines[row].indexOf("░")))
-  expect(frame).toContain("50K / 100K (50%)")
+  const wide = t.captureCharFrame()
+  expect(wide).toContain("Context")
+  expect(wide).toContain("50%")
+  expect(wide).not.toContain("Claude Opus 5.5")
+
+  t.resize(90, 28)
+  await t.renderOnce()
+  const narrow = t.captureCharFrame()
+  expect(narrow).not.toContain("Context")
+  expect(narrow).toContain("50K / 100K (50%)")
+  expect(narrow).toContain("Hello")
 })
 
 test("settings footer stays inside the panel", async () => {

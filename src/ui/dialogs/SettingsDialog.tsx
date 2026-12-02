@@ -60,11 +60,12 @@ const KEY_ROWS: [string, string][] = [
   ["/", "commands"],
   ["ctrl+p", "palette"],
   ["ctrl+s", "settings"],
-  ["tab / shift+tab", "mode"],
+  ["tab", "mode"],
+  ["shift+tab", "custom agents"],
   ["ctrl+t", "effort"],
   ["ctrl+n", "new session"],
   ["ctrl+l", "sessions"],
-  ["ctrl+b", "sidebar"],
+  ["ctrl+b", "sidebars"],
   ["esc", "interrupt or close"],
   ["ctrl+c", "interrupt, clear, quit"],
 ]
@@ -153,7 +154,7 @@ export function SettingsDialog(props: {
       case "interface":
         return [
           { key: "animations", label: "Animations", hint: animations() ? "on" : "off", value: "animations" },
-          { key: "sidebar", label: "Sidebar", hint: sidebar() ? "on" : "off", value: "sidebar" },
+          { key: "sidebar", label: "Sidebars", hint: sidebar() ? "on" : "off", value: "sidebar" },
         ]
       case "keys":
         return KEY_ROWS.map(([key, label]) => ({ key, label: key, description: label, value: key }))

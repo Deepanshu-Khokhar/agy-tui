@@ -25,25 +25,30 @@ async function setup(width: number, height: number) {
   return { t, session }
 }
 
-test("home at 120x36 shows logo, tagline, model, effort, mode and key hints", async () => {
+test("wide home centers the composer in the main column and only has the sessions rail", async () => {
   const { t } = await setup(120, 36)
   const frame = t.captureCharFrame()
-  console.log("=== HOME 120x36 ===\n" + frame + "\n=== END 120x36 ===")
-  expect(frame).toContain("antigravity")
+  const lines = frame.split("\n")
+  const promptRow = lines.findIndex(line => line.includes("Ask anything"))
+  expect(promptRow).toBeGreaterThanOrEqual(14)
+  expect(promptRow).toBeLessThanOrEqual(23)
+  expect(lines[promptRow].indexOf("Ask anything")).toBeGreaterThan(28)
   expect(frame).toContain("Gemini 4 Neon")
-  expect(frame).toContain("ctrl+s")
-  expect(frame).toContain("██████")
-  expect(frame).toContain("▰")
+  expect(frame).toContain("+ New session")
+  expect(frame).toContain("shift+tab agents")
+  expect(frame).toContain("ctrl+p commands")
   expect(frame).toContain("Default")
+  expect(frame).not.toContain("Context")
+  expect(frame).not.toContain("Claude Opus 5.5")
 })
 
-test("home at 80x24 renders the compact logo and model", async () => {
+test("80x24 home leaves room for the prompt rather than showing either rail", async () => {
   const { t } = await setup(80, 24)
   const frame = t.captureCharFrame()
-  console.log("=== HOME 80x24 ===\n" + frame + "\n=== END 80x24 ===")
-  expect(frame).toContain("▄▀█ █▀▀ █▄█")
+  expect(frame).toContain("Ask anything")
   expect(frame).toContain("Gemini 4 Neon")
-  expect(frame).toContain("ctrl+s")
+  expect(frame).not.toContain("+ New session")
+  expect(frame).not.toContain("Context")
 })
 
 test("boot screen renders its message", async () => {
@@ -51,9 +56,7 @@ test("boot screen renders its message", async () => {
   cleanups.push(() => t.dispose())
   await t.renderOnce()
   const frame = t.captureCharFrame()
-  console.log("=== BOOT ===\n" + frame + "\n=== END BOOT ===")
   expect(frame).toContain("Connecting to agy acp…")
-  expect(frame).toContain("██████")
 })
 
 test("animations off renders identical consecutive frames", async () => {
@@ -75,12 +78,10 @@ test("animations off renders identical consecutive frames", async () => {
 })
 
 test("home fits without clipping at every common height", async () => {
-  for (const [width, height] of [[80, 24], [100, 30], [120, 32], [120, 36]] as const) {
+  for (const [width, height] of [[40, 12], [80, 24], [100, 30], [120, 32], [120, 36], [168, 38]] as const) {
     const { t } = await setup(width, height)
     const frame = t.captureCharFrame()
-    // The tagline and the last key hint row both survive: nothing is cut off.
-    expect(frame).toContain("antigravity")
-    expect(frame).toContain("interrupt")
-    expect(frame).toContain("Gemini 4 Neon")
+    expect(frame).toContain("Ask anything")
+    expect(frame).toContain("ctrl+p commands")
   }
 })

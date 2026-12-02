@@ -87,6 +87,11 @@ export interface SessionSummary {
   updatedAt?: string
 }
 
+export interface InitializeResult {
+  agentInfo?: { name: string; version: string }
+  agentCapabilities?: { sessionCapabilities?: { list?: object } }
+}
+
 export interface NewSessionResult {
   sessionId: string
   configOptions?: ConfigOption[]
