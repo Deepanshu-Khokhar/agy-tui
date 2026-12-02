@@ -394,6 +394,19 @@ export function Transcript(props: { session: Session }) {
   const items = () => props.session.state.items
   const busy = () => props.session.state.status === "busy"
   const narrow = () => dimensions().width < 100
+  // The "◆ agy" header marks only the first assistant block of each reply.
+  const firstReply = createMemo(() => {
+    const ids = new Set<string>()
+    let seen = false
+    for (const item of items()) {
+      if (item.kind === "user") seen = false
+      else if (item.kind === "assistant" && !seen) {
+        ids.add(item.id)
+        seen = true
+      }
+    }
+    return ids
+  })
 
   return (
     <scrollbox flexGrow={1} stickyScroll stickyStart="bottom" paddingLeft={narrow() ? 1 : 2} paddingRight={narrow() ? 1 : 2}>
@@ -404,10 +417,7 @@ export function Transcript(props: { session: Session }) {
               item={item}
               last={index() === items().length - 1}
               busy={busy()}
-              firstAssistant={
-                item.kind === "assistant" &&
-                (index() === 0 || items()[index() - 1].kind !== "assistant")
-              }
+              firstAssistant={firstReply().has(item.id)}
               cwd={props.session.state.cwd}
               syntax={syntax}
             />

@@ -189,3 +189,21 @@ test("transcript captures frames at 120x36 and 80x24", async () => {
     t.dispose()
   }
 })
+test("agy header appears once per reply even with tools between text blocks", async () => {
+  const { createAppStore } = await import("../src/state/store")
+  const { testRender } = await import("@opentui/solid")
+  const { Transcript } = await import("../src/ui/transcript")
+  const store = createAppStore("/work")
+  store.addUser("do it")
+  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Looking." } })
+  store.applyUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute", status: "completed" })
+  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } })
+  store.addUser("again")
+  store.applyUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Sure." } })
+  const session = { state: store.state } as any
+  const t = await testRender(() => <Transcript session={session} />, { width: 80, height: 30 })
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  t.renderer.destroy()
+  expect(frame.match(/◆ agy/g)?.length).toBe(2)
+})
