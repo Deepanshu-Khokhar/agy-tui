@@ -1,0 +1,181 @@
+// Generic centered list dialog with a filter box. Used for the command palette,
+// config pickers, themes and sessions so they all behave the same way.
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
+import { useKeyboard } from "@opentui/solid"
+import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
+import { theme } from "../theme"
+
+export interface SelectItem {
+  id: string
+  label: string
+  description?: string
+  hint?: string
+}
+
+const WINDOW = 9
+
+const defaultFilter = (item: SelectItem, query: string): boolean => {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return (
+    item.label.toLowerCase().includes(q) ||
+    (item.description?.toLowerCase().includes(q) ?? false) ||
+    (item.hint?.toLowerCase().includes(q) ?? false)
+  )
+}
+
+export function SelectDialog(props: {
+  title: string
+  items: SelectItem[]
+  placeholder?: string
+  emptyText?: string
+  footer?: string
+  resetKey?: string
+  filter?: (item: SelectItem, query: string) => boolean
+  onSelect: (item: SelectItem) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = createSignal("")
+  const [selected, setSelected] = createSignal(0)
+
+  createEffect(
+    on(
+      () => props.resetKey,
+      () => {
+        setQuery("")
+        setSelected(0)
+      },
+      { defer: true },
+    ),
+  )
+
+  const filtered = createMemo(() => {
+    const match = props.filter ?? defaultFilter
+    return props.items.filter(item => match(item, query()))
+  })
+
+  const selection = () => {
+    const length = filtered().length
+    return length === 0 ? 0 : Math.max(0, Math.min(selected(), length - 1))
+  }
+
+  const start = () => {
+    const length = filtered().length
+    if (length <= WINDOW) return 0
+    return Math.max(0, Math.min(selection() - Math.floor(WINDOW / 2), length - WINDOW))
+  }
+
+  const rows = createMemo(() =>
+    filtered()
+      .map((item, index) => ({ item, index }))
+      .slice(start(), start() + WINDOW),
+  )
+
+  const move = (delta: number) => {
+    const length = filtered().length
+    if (length === 0) return
+    setSelected(Math.max(0, Math.min(selection() + delta, length - 1)))
+  }
+
+  useKeyboard(key => {
+    if (!isPress(key)) return
+    if (isEscape(key)) {
+      key.preventDefault()
+      props.onClose()
+      return
+    }
+    if (isUp(key)) {
+      key.preventDefault()
+      move(-1)
+      return
+    }
+    if (isDown(key)) {
+      key.preventDefault()
+      move(1)
+      return
+    }
+    if (isEnter(key) && !key.shift) {
+      key.preventDefault()
+      const item = filtered()[selection()]
+      if (item) props.onSelect(item)
+    }
+  })
+
+  return (
+    <box
+      position="absolute"
+      top={0}
+      left={0}
+      width="100%"
+      height="100%"
+      alignItems="center"
+      justifyContent="center"
+      zIndex={100}
+    >
+      <box
+        width="70%"
+        minWidth={40}
+        maxWidth={80}
+        backgroundColor={theme().panel}
+        border
+        borderColor={theme().borderActive}
+        title={props.title}
+        titleAlignment="left"
+        flexDirection="column"
+        padding={1}
+      >
+        <input
+          focused
+          value={query()}
+          placeholder={props.placeholder ?? "Type to filter…"}
+          placeholderColor={theme().muted}
+          backgroundColor={theme().panel}
+          textColor={theme().text}
+          onInput={value => setQuery(value)}
+        />
+        <box height={1} />
+        <Show
+          when={filtered().length > 0}
+          fallback={
+            <text fg={theme().muted} wrapMode="none">
+              {props.emptyText ?? "No matches"}
+            </text>
+          }
+        >
+          <For each={rows()}>
+            {row => (
+              <box
+                height={1}
+                flexDirection="row"
+                paddingLeft={1}
+                paddingRight={1}
+                overflow="hidden"
+                backgroundColor={row.index === selection() ? theme().element : undefined}
+              >
+                <text fg={theme().text} wrapMode="none">
+                  {row.item.label}
+                </text>
+                <Show when={row.item.description}>
+                  <text fg={theme().muted} wrapMode="none">
+                    {"  "}
+                    {row.item.description}
+                  </text>
+                </Show>
+                <box flexGrow={1} />
+                <Show when={row.item.hint}>
+                  <text fg={theme().muted} wrapMode="none">
+                    {row.item.hint}
+                  </text>
+                </Show>
+              </box>
+            )}
+          </For>
+        </Show>
+        <box height={1} />
+        <text fg={theme().muted} wrapMode="none">
+          {props.footer ?? "↑/↓ move · enter select · esc close"}
+        </text>
+      </box>
+    </box>
+  )
+}
