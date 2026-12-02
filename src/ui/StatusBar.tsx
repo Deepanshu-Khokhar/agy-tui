@@ -2,6 +2,7 @@
 import { useTerminalDimensions } from "@opentui/solid"
 import type { Session } from "../state/session"
 import { gradient, mix } from "./anim"
+import { mainWidth } from "./layout"
 import { configOption, currentName, effortLevel, effortMeter, modelFamily } from "./config"
 import { theme } from "./theme"
 
@@ -74,8 +75,9 @@ export function StatusBar(props: { session: Session }) {
   const family = () => modelFamily(modelId())
   const effort = () => effortLevel(state())
   const context = () => formatContext(state().context.used, state().context.size)
-  const showHints = () => dimensions().width >= 100
-  const showNumbers = () => dimensions().width >= 85
+  // Measured on the main column: the sidebar takes its own width out of the terminal.
+  const showHints = () => mainWidth(dimensions) >= 100
+  const showNumbers = () => mainWidth(dimensions) >= 85
   const effortColors = () => gradient(theme().gradient, Math.max(1, effort().count))
 
   return (
@@ -87,7 +89,7 @@ export function StatusBar(props: { session: Session }) {
         </span>
         <span style={{ fg: modeColor(mode()), bg: theme().bg }}>▌</span>
       </text>
-      <text fg={theme().text} wrapMode="none" flexShrink={1}>
+      <text fg={theme().text} wrapMode="none" flexShrink={0}>
         {model() ?? "—"}
         <span style={{ fg: theme().muted }}> {family()}</span>
       </text>

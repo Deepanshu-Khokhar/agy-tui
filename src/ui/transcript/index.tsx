@@ -8,6 +8,7 @@ import type { Session } from "../../state/session"
 import type { TranscriptItem } from "../../state/store"
 import { SPINNERS, gradient, shimmer, spinner, useFrame } from "../anim"
 import { ColorText } from "../Gradient"
+import { mainWidth } from "../layout"
 import { theme, type ColorToken, type Theme } from "../theme"
 import { unifiedDiff } from "./diff"
 import {
@@ -393,7 +394,7 @@ export function Transcript(props: { session: Session }) {
   const dimensions = useTerminalDimensions()
   const items = () => props.session.state.items
   const busy = () => props.session.state.status === "busy"
-  const narrow = () => dimensions().width < 100
+  const narrow = () => mainWidth(dimensions) < 100
   // The "◆ agy" header marks only the first assistant block of each reply.
   const firstReply = createMemo(() => {
     const ids = new Set<string>()

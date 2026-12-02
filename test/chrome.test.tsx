@@ -88,3 +88,13 @@ test("busy timer counts up", async () => {
   await t.renderOnce()
   expect(t.captureCharFrame()).toMatch(/Working\s+1s/)
 })
+
+test("status bar keeps the model name when the sidebar takes space", async () => {
+  const { session, t } = await setup(120, 30)
+  session.setState("context", { used: 61_000, size: 200_000 })
+  await t.renderOnce()
+  const lines = t.captureCharFrame().split("\n")
+  const bar = lines.find(line => line.includes("▐Default▌"))!
+  console.log("--- status bar with sidebar ---\n" + bar)
+  expect(bar).toContain("Gemini 4 Neon")
+})

@@ -10,6 +10,7 @@ import type { ConfigId } from "./config"
 import { Header } from "./Header"
 import { BootScreen, Home } from "./Home"
 import { Prompt } from "./Prompt"
+import { SIDEBAR_WIDTH, sidebarVisible } from "./layout"
 import { Sidebar } from "./Sidebar"
 import { StatusBar } from "./StatusBar"
 import { Transcript } from "./transcript"
@@ -29,9 +30,6 @@ interface DialogState {
   tab?: SettingsTab
 }
 
-/** The sidebar shows only when the terminal is at least this wide. */
-export const SIDEBAR_MIN_COLUMNS = 110
-export const SIDEBAR_WIDTH = 36
 
 const LOCAL_PREFIX = "local:"
 const AGY_PREFIX = "agy:"
@@ -56,7 +54,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const state = () => props.session.state
-  const showSidebar = () => sidebar() && dimensions().width >= SIDEBAR_MIN_COLUMNS
+  const showSidebar = () => sidebarVisible(dimensions().width)
 
   const [text, setText] = createSignal("")
   const [history, setHistory] = createSignal<string[]>([])

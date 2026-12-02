@@ -7,6 +7,7 @@ import { easeInOutSine, easeOutCubic, gradient, mix, shimmer, SPINNERS, spinner,
 import { COMPACT_LOGO, LOGO, STARS, TIPS } from "./art"
 import { currentName, effortLevel, effortMeter } from "./config"
 import { ColorBlock, ColorText } from "./Gradient"
+import { mainWidth } from "./layout"
 import { modeColor } from "./StatusBar"
 import { theme } from "./theme"
 
@@ -14,7 +15,7 @@ type Size = { width: number; height: number }
 
 // The full home needs about 27 rows below the header and above the prompt.
 function useCompact(dimensions: () => Size) {
-  return createMemo(() => dimensions().width < 72 || dimensions().height < 30)
+  return createMemo(() => mainWidth(dimensions) < 72 || dimensions().height < 30)
 }
 
 /** Block letters inside a dotted orbit, with a flowing brand gradient. */

@@ -3,6 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import type { Session } from "../state/session"
 import { SPINNERS, gradient, spinner, useFrame } from "./anim"
 import { ColorText } from "./Gradient"
+import { mainWidth } from "./layout"
 import { theme } from "./theme"
 
 export function shortenHome(path: string): string {
@@ -32,8 +33,8 @@ export function Header(props: { session: Session }) {
   const frame = useFrame(8, busy)
   const wordmark = () => (busy() ? spinner(SPINNERS.star, frame()) : "◆") + " agy"
   const cwd = () =>
-    clipPath(shortenHome(props.session.state.cwd), Math.max(8, Math.min(40, Math.floor(dimensions().width * 0.3))))
-  const titleMax = () => Math.max(1, dimensions().width - 5 - 3 - cwd().length - 4)
+    clipPath(shortenHome(props.session.state.cwd), Math.max(8, Math.min(40, Math.floor(mainWidth(dimensions) * 0.3))))
+  const titleMax = () => Math.max(1, mainWidth(dimensions) - 5 - 3 - cwd().length - 4)
   const title = () => truncate(props.session.state.title || "New session", titleMax())
 
   return (
