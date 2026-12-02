@@ -1,29 +1,37 @@
-// Full-screen app shell: header, transcript, prompt, status bar, dialogs and
-// global keybindings. All state comes from the session contract.
+// Full-screen app shell: header, home or transcript, prompt, status bar,
+// sidebar, dialogs and global keybindings. All state comes from the session contract.
 import { Show, createMemo, createSignal } from "solid-js"
-import { useKeyboard, useRenderer } from "@opentui/solid"
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { SessionSummary } from "../acp/types"
 import type { Session } from "../state/session"
 import { commandLabel, localCommands } from "./commands"
+import type { ConfigId } from "./config"
 import { Header } from "./Header"
+import { BootScreen, Home } from "./Home"
 import { Prompt } from "./Prompt"
+import { Sidebar } from "./Sidebar"
 import { StatusBar } from "./StatusBar"
 import { Transcript } from "./transcript"
 import { PermissionDialog } from "./dialogs/PermissionDialog"
 import { SelectDialog, type SelectItem } from "./dialogs/SelectDialog"
+import { SettingsDialog, type SettingsTab } from "./dialogs/SettingsDialog"
 import { MODE_ORDER, THOUGHT_ORDER, cycle, isCtrl, isEscape, isPress } from "./keys"
-import { setTheme, theme, themes } from "./theme"
+import { animations, setAnimations, setSidebar, sidebar } from "./prefs"
+import { theme } from "./theme"
 
-type DialogKind = "palette" | "model" | "effort" | "mode" | "theme" | "sessions"
+type DialogKind = "palette" | "sessions" | "settings"
 
 interface DialogState {
   seq: number
   kind: DialogKind
   sessions?: SessionSummary[]
+  tab?: SettingsTab
 }
 
-type ConfigId = "model" | "thought_level" | "mode"
+/** The sidebar shows only when the terminal is at least this wide. */
+export const SIDEBAR_MIN_COLUMNS = 110
+export const SIDEBAR_WIDTH = 36
 
 const LOCAL_PREFIX = "local:"
 const AGY_PREFIX = "agy:"
@@ -46,7 +54,9 @@ const relativeTime = (iso: string | undefined): string => {
 
 export function App(props: { session: Session; onQuit?: () => void }) {
   const renderer = useRenderer()
+  const dimensions = useTerminalDimensions()
   const state = () => props.session.state
+  const showSidebar = () => sidebar() && dimensions().width >= SIDEBAR_MIN_COLUMNS
 
   const [text, setText] = createSignal("")
   const [history, setHistory] = createSignal<string[]>([])
@@ -78,10 +88,15 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     setText(value)
   }
 
-  const open = (kind: DialogKind): DialogState => {
-    const next = { seq: ++seq, kind }
+  const open = (kind: DialogKind, tab?: SettingsTab): DialogState => {
+    const next = { seq: ++seq, kind, tab }
     setDialog(next)
     return next
+  }
+
+  const openSettings = (tab: SettingsTab = "model") => {
+    if (state().permission) return
+    open("settings", tab)
   }
 
   const openPalette = () => {
@@ -98,17 +113,6 @@ export function App(props: { session: Session; onQuit?: () => void }) {
       if (dialog()?.seq === current.seq) setDialog(null)
       props.session.addNotice(error instanceof Error ? error.message : String(error), "error")
     }
-  }
-
-  const configItems = (id: ConfigId): SelectItem[] => {
-    const option = state().config.find(c => c.id === id)
-    if (!option) return []
-    return option.options.map(item => ({
-      id: item.value,
-      label: item.name ?? item.value,
-      description: item.description,
-      hint: item.value === option.currentValue ? "current" : undefined,
-    }))
   }
 
   const commandItems = (): SelectItem[] => {
@@ -136,18 +140,8 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     switch (current.kind) {
       case "palette":
         return commandItems()
-      case "model":
-        return configItems("model")
-      case "effort":
-        return configItems("thought_level")
-      case "mode":
-        return configItems("mode")
-      case "theme":
-        return Object.keys(themes).map(name => ({
-          id: name,
-          label: themes[name].name,
-          hint: name === theme().name ? "current" : undefined,
-        }))
+      case "settings":
+        return []
       case "sessions":
         if (!current.sessions) return [{ id: LOADING_ID, label: "Loading sessions…" }]
         return current.sessions.map(summary => ({
@@ -163,14 +157,6 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     switch (dialog()?.kind) {
       case "palette":
         return "Commands"
-      case "model":
-        return "Model"
-      case "effort":
-        return "Thinking effort"
-      case "mode":
-        return "Mode"
-      case "theme":
-        return "Theme"
       case "sessions":
         return "Sessions"
       default:
@@ -184,8 +170,6 @@ export function App(props: { session: Session; onQuit?: () => void }) {
         return "Filter commands…"
       case "sessions":
         return "Filter sessions…"
-      case "theme":
-        return "Filter themes…"
       default:
         return "Filter…"
     }
@@ -202,16 +186,21 @@ export function App(props: { session: Session; onQuit?: () => void }) {
         void openSessions()
         return
       case "model":
-        open("model")
-        return
       case "effort":
-        open("effort")
-        return
       case "mode":
-        open("mode")
-        return
       case "theme":
-        open("theme")
+      case "keys":
+        openSettings(name as SettingsTab)
+        return
+      case "settings":
+        openSettings("model")
+        return
+      case "animations":
+        setAnimations(!animations())
+        props.session.addNotice(`Animations ${animations() ? "on" : "off"}`)
+        return
+      case "sidebar":
+        setSidebar(!sidebar())
         return
       case "clear":
         props.session.clearTranscript()
@@ -237,16 +226,7 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     }
 
     setDialog(null)
-    if (current.kind === "sessions") {
-      void props.session.actions.load(item.id)
-      return
-    }
-    if (current.kind === "theme") {
-      setTheme(item.id)
-      return
-    }
-    const configId: ConfigId = current.kind === "effort" ? "thought_level" : current.kind
-    void props.session.actions.setConfig(configId, item.id)
+    if (current.kind === "sessions") void props.session.actions.load(item.id)
   }
 
   const submit = (value: string) => {
@@ -333,6 +313,18 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     if (isCtrl(key, "l")) {
       key.preventDefault()
       void openSessions()
+      return
+    }
+
+    if (isCtrl(key, "s")) {
+      key.preventDefault()
+      openSettings("model")
+      return
+    }
+
+    if (isCtrl(key, "b")) {
+      key.preventDefault()
+      setSidebar(!sidebar())
     }
   })
 
@@ -340,27 +332,29 @@ export function App(props: { session: Session; onQuit?: () => void }) {
     <box width="100%" height="100%" flexDirection="column" backgroundColor={theme().bg}>
       <Show when={state().status === "error"} fallback={
         <Show when={state().status === "starting"} fallback={
-          <>
-            <Header session={props.session} />
-            <Transcript session={props.session} />
-            <Prompt
-              session={props.session}
-              focused={!dialog() && !state().permission}
-              textareaRef={element => (prompt = element)}
-              onInput={setText}
-              onPalette={openPalette}
-              onRecall={recall}
-              onSubmit={submit}
-            />
-            <StatusBar session={props.session} />
-          </>
-        }>
-          <box flexGrow={1} alignItems="center" justifyContent="center" flexDirection="column" gap={1}>
-            <text fg={theme().primary}>
-              <strong>agy</strong>
-            </text>
-            <text fg={theme().muted}>Connecting to agy acp…</text>
+          <box flexGrow={1} flexDirection="row">
+            <box flexGrow={1} flexDirection="column">
+              <Header session={props.session} />
+              <Show when={state().items.length > 0} fallback={<Home session={props.session} />}>
+                <Transcript session={props.session} />
+              </Show>
+              <Prompt
+                session={props.session}
+                focused={!dialog() && !state().permission}
+                textareaRef={element => (prompt = element)}
+                onInput={setText}
+                onPalette={openPalette}
+                onRecall={recall}
+                onSubmit={submit}
+              />
+              <StatusBar session={props.session} />
+            </box>
+            <Show when={showSidebar()}>
+              <Sidebar session={props.session} width={SIDEBAR_WIDTH} />
+            </Show>
           </box>
+        }>
+          <BootScreen message="Connecting to agy acp…" />
         </Show>
       }>
         <box flexGrow={1} alignItems="center" justifyContent="center">
@@ -388,7 +382,16 @@ export function App(props: { session: Session; onQuit?: () => void }) {
         <PermissionDialog session={props.session} />
       </Show>
 
-      <Show when={dialog()}>
+      <Show when={dialog()?.kind === "settings"}>
+        <SettingsDialog
+          session={props.session}
+          tab={dialog()?.tab ?? "model"}
+          resetKey={String(dialog()?.seq ?? "")}
+          onClose={() => setDialog(null)}
+        />
+      </Show>
+
+      <Show when={dialog() && dialog()?.kind !== "settings"}>
         <SelectDialog
           title={dialogTitle()}
           items={dialogItems()}

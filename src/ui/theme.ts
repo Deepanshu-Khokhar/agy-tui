@@ -1,5 +1,6 @@
 // Theme tokens. Components must take every color from `theme()`; never hard-code hex values.
 import { createSignal } from "solid-js"
+import { savePrefs } from "./prefs"
 
 export interface Theme {
   name: string
@@ -21,7 +22,12 @@ export interface Theme {
   diffAddBg: string
   diffDel: string
   diffDelBg: string
+  /** Brand gradient stops, left to right: ASCII art, logo, accents. 3 colors. */
+  gradient: string[]
 }
+
+/** Theme keys that hold a single color. */
+export type ColorToken = Exclude<keyof Theme, "name" | "gradient">
 
 export const themes: Record<string, Theme> = {
   antigravity: {
@@ -44,6 +50,7 @@ export const themes: Record<string, Theme> = {
     diffAddBg: "#10291c",
     diffDel: "#fca5a5",
     diffDelBg: "#2e1416",
+    gradient: ["#4c8dff", "#a77bff", "#2ed3b7"],
   },
   opencode: {
     name: "opencode",
@@ -65,6 +72,7 @@ export const themes: Record<string, Theme> = {
     diffAddBg: "#14261a",
     diffDel: "#e06c75",
     diffDelBg: "#2b1619",
+    gradient: ["#fab283", "#e06c75", "#9d7cd8"],
   },
   catppuccin: {
     name: "catppuccin",
@@ -86,6 +94,117 @@ export const themes: Record<string, Theme> = {
     diffAddBg: "#24312b",
     diffDel: "#f38ba8",
     diffDelBg: "#3a2533",
+    gradient: ["#cba6f7", "#f5c2e7", "#89b4fa"],
+  },
+  tokyonight: {
+    name: "tokyonight",
+    bg: "#1a1b26",
+    panel: "#16161e",
+    element: "#292e42",
+    border: "#3b4261",
+    borderActive: "#7aa2f7",
+    text: "#c0caf5",
+    muted: "#737aa2",
+    primary: "#7aa2f7",
+    secondary: "#bb9af7",
+    accent: "#7dcfff",
+    success: "#9ece6a",
+    warning: "#e0af68",
+    error: "#f7768e",
+    info: "#2ac3de",
+    diffAdd: "#9ece6a",
+    diffAddBg: "#1f2d24",
+    diffDel: "#f7768e",
+    diffDelBg: "#2d1f27",
+    gradient: ["#7aa2f7", "#bb9af7", "#ff9e64"],
+  },
+  dracula: {
+    name: "dracula",
+    bg: "#21222c",
+    panel: "#282a36",
+    element: "#343746",
+    border: "#44475a",
+    borderActive: "#bd93f9",
+    text: "#f8f8f2",
+    muted: "#7d82a8",
+    primary: "#bd93f9",
+    secondary: "#ff79c6",
+    accent: "#8be9fd",
+    success: "#50fa7b",
+    warning: "#f1fa8c",
+    error: "#ff5555",
+    info: "#8be9fd",
+    diffAdd: "#50fa7b",
+    diffAddBg: "#1e3326",
+    diffDel: "#ff5555",
+    diffDelBg: "#3a1f25",
+    gradient: ["#ff79c6", "#bd93f9", "#8be9fd"],
+  },
+  gruvbox: {
+    name: "gruvbox",
+    bg: "#1d2021",
+    panel: "#282828",
+    element: "#3c3836",
+    border: "#504945",
+    borderActive: "#fabd2f",
+    text: "#ebdbb2",
+    muted: "#928374",
+    primary: "#fabd2f",
+    secondary: "#d3869b",
+    accent: "#8ec07c",
+    success: "#b8bb26",
+    warning: "#fe8019",
+    error: "#fb4934",
+    info: "#83a598",
+    diffAdd: "#b8bb26",
+    diffAddBg: "#2a2e1c",
+    diffDel: "#fb4934",
+    diffDelBg: "#3a1e1a",
+    gradient: ["#fb4934", "#fabd2f", "#8ec07c"],
+  },
+  nord: {
+    name: "nord",
+    bg: "#2e3440",
+    panel: "#3b4252",
+    element: "#434c5e",
+    border: "#4c566a",
+    borderActive: "#88c0d0",
+    text: "#eceff4",
+    muted: "#8a93a6",
+    primary: "#88c0d0",
+    secondary: "#b48ead",
+    accent: "#8fbcbb",
+    success: "#a3be8c",
+    warning: "#ebcb8b",
+    error: "#bf616a",
+    info: "#81a1c1",
+    diffAdd: "#a3be8c",
+    diffAddBg: "#344038",
+    diffDel: "#bf616a",
+    diffDelBg: "#45363d",
+    gradient: ["#5e81ac", "#88c0d0", "#a3be8c"],
+  },
+  rosepine: {
+    name: "rosepine",
+    bg: "#191724",
+    panel: "#1f1d2e",
+    element: "#26233a",
+    border: "#403d52",
+    borderActive: "#ebbcba",
+    text: "#e0def4",
+    muted: "#6e6a86",
+    primary: "#ebbcba",
+    secondary: "#c4a7e7",
+    accent: "#9ccfd8",
+    success: "#31748f",
+    warning: "#f6c177",
+    error: "#eb6f92",
+    info: "#9ccfd8",
+    diffAdd: "#9ccfd8",
+    diffAddBg: "#1d2a30",
+    diffDel: "#eb6f92",
+    diffDelBg: "#2f1d2a",
+    gradient: ["#eb6f92", "#ebbcba", "#c4a7e7"],
   },
   light: {
     name: "light",
@@ -107,6 +226,7 @@ export const themes: Record<string, Theme> = {
     diffAddBg: "#dcfce7",
     diffDel: "#991b1b",
     diffDelBg: "#fee2e2",
+    gradient: ["#2563eb", "#7c3aed", "#0d9488"],
   },
 }
 
@@ -116,4 +236,11 @@ export const setTheme = (name: string) => {
   const t = themes[name]
   if (t) setCurrent(t)
   return !!t
+}
+
+/** Switch theme and remember it for the next start. */
+export const applyTheme = (name: string) => {
+  const ok = setTheme(name)
+  if (ok) savePrefs({ theme: name })
+  return ok
 }

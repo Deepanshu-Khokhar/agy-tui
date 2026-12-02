@@ -4,7 +4,7 @@ import { useRenderer } from "@opentui/solid"
 import type { ToolCallUpdate, ToolKind, ToolStatus } from "../../acp/types"
 import type { Session } from "../../state/session"
 import type { TranscriptItem } from "../../state/store"
-import { theme, type Theme } from "../theme"
+import { theme, type ColorToken, type Theme } from "../theme"
 import { unifiedDiff } from "./diff"
 import {
   cleanCommandOutput,
@@ -21,7 +21,7 @@ const STATUS_GLYPH: Record<ToolStatus, string> = {
   failed: "✗",
 }
 
-const STATUS_COLOR: Record<ToolStatus, keyof Theme> = {
+const STATUS_COLOR: Record<ToolStatus, ColorToken> = {
   pending: "warning",
   in_progress: "warning",
   completed: "success",

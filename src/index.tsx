@@ -3,6 +3,7 @@
 import { render } from "@opentui/solid"
 import { createSession } from "./state/session"
 import { App } from "./ui/App"
+import { loadPrefs, setAnimations } from "./ui/prefs"
 import { setTheme, theme, themes } from "./ui/theme"
 
 const USAGE = `agy-tui — terminal UI for agy acp
@@ -13,21 +14,25 @@ Options:
   -c, --continue       Resume the most recent session in this directory
   -r, --resume <id>    Resume a session by id
       --theme <name>   Color theme (${Object.keys(themes).join(", ")})
+      --no-anim        Turn animations off (saved for next time)
   -h, --help           Show this help`
 
 interface CliArgs {
   continue: boolean
   resume?: string
   theme?: string
+  noAnim: boolean
   help: boolean
 }
 
 function parseArgs(argv: string[]): CliArgs | string {
-  const args: CliArgs = { continue: false, help: false }
+  const args: CliArgs = { continue: false, noAnim: false, help: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === "-c" || arg === "--continue") {
       args.continue = true
+    } else if (arg === "--no-anim") {
+      args.noAnim = true
     } else if (arg === "-h" || arg === "--help") {
       args.help = true
     } else if (arg === "-r" || arg === "--resume") {
@@ -90,6 +95,9 @@ async function main() {
     console.log(USAGE)
     return
   }
+  const prefs = loadPrefs()
+  if (prefs.theme) setTheme(prefs.theme)
+  if (parsed.noAnim) setAnimations(false)
   if (parsed.theme && !setTheme(parsed.theme)) {
     console.error(`Unknown theme "${parsed.theme}". Available: ${Object.keys(themes).join(", ")}`)
     process.exit(1)
