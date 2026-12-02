@@ -156,14 +156,15 @@ export function SelectDialog(props: {
                   {row.item.label}
                 </text>
                 <Show when={row.item.description}>
-                  <text fg={theme().muted} wrapMode="none">
+                  <text fg={theme().muted} wrapMode="none" flexShrink={1}>
                     {"  "}
                     {row.item.description}
                   </text>
                 </Show>
                 <box flexGrow={1} />
                 <Show when={row.item.hint}>
-                  <text fg={theme().muted} wrapMode="none">
+                  <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+                    {"  "}
                     {row.item.hint}
                   </text>
                 </Show>

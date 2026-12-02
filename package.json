@@ -10,12 +10,10 @@
     "@opentui/solid": "^0.9.12",
     "solid-js": "^1.9.12"
   },
-  "bin": {
-    "agy-tui": "src/index.tsx"
-  },
   "scripts": {
     "dev": "bun src/index.tsx",
     "test": "bun test",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "build": "bun scripts/build.ts"
   }
 }

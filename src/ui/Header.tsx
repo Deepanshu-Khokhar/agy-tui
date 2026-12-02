@@ -10,15 +10,20 @@ export function shortenHome(path: string): string {
   return path
 }
 
+/** Keep the end of a long path, which names the project, and mark the cut with "…". */
+export function clipPath(path: string, max = 40): string {
+  return path.length <= max ? path : "…" + path.slice(path.length - max + 1)
+}
+
 export function Header(props: { session: Session }) {
   return (
     <box height={1} flexDirection="row" paddingLeft={1} paddingRight={1} backgroundColor={theme().bg}>
-      <text fg={theme().text} wrapMode="none">
+      <text fg={theme().text} wrapMode="none" flexShrink={1}>
         <strong>{props.session.state.title || "New session"}</strong>
       </text>
-      <box flexGrow={1} />
-      <text fg={theme().muted} wrapMode="none">
-        {shortenHome(props.session.state.cwd)}
+      <box flexGrow={1} minWidth={2} />
+      <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+        {clipPath(shortenHome(props.session.state.cwd))}
       </text>
     </box>
   )
