@@ -1,14 +1,15 @@
-// Prompt box: a bordered panel with a mode-colored left bar, a textarea, and a
-// busy spinner line. Enter submits; shift+enter and ctrl+j insert a newline.
-import { Show, createEffect, createSignal, onCleanup } from "solid-js"
+// Prompt box: a mode-colored panel with a textarea, a busy status line and a
+// mode hint. Enter submits; shift+enter and ctrl+j insert a newline.
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { Session } from "../state/session"
+import { SPINNERS, easeInOutSine, mix, shimmer, spinner, useFrame } from "./anim"
+import { ColorText } from "./Gradient"
+import { currentName } from "./config"
 import { isEnter, isPress, isShiftEnter } from "./keys"
 import { modeColor } from "./StatusBar"
 import { theme } from "./theme"
-
-const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 const KEY_BINDINGS = [
   { name: "return", action: "newline" as const },
@@ -27,19 +28,31 @@ export function Prompt(props: {
   onSubmit: (text: string) => void
 }) {
   let textarea: TextareaRenderable | undefined
-  const [frame, setFrame] = createSignal(0)
-
   const busy = () => props.session.state.status === "busy"
+  const frame = useFrame(10, busy)
   const mode = () => props.session.state.config.find(c => c.id === "mode")?.currentValue
+  const modeName = () => currentName(props.session.state, "mode") ?? "Default"
 
+  const [busySince, setBusySince] = createSignal<number | null>(null)
   createEffect(() => {
-    if (!busy()) {
-      setFrame(0)
-      return
-    }
-    const timer = setInterval(() => setFrame(f => (f + 1) % FRAMES.length), 90)
-    onCleanup(() => clearInterval(timer))
+    if (busy()) setBusySince(previous => previous ?? Date.now())
+    else setBusySince(null)
   })
+  const elapsed = createMemo(() => {
+    const start = busySince()
+    return start === null ? 0 : Math.floor((Date.now() - start) / 1000)
+  })
+
+  const lastItem = () => props.session.state.items[props.session.state.items.length - 1]
+  const verb = () => (lastItem()?.kind === "thought" ? "Thinking" : "Working")
+
+  const statusColors = createMemo(() => {
+    const count = verb().length + 1
+    return shimmer(count, frame(), theme().muted, theme().text, 3)
+  })
+
+  const leftBorder = () =>
+    busy() ? mix(modeColor(mode()), theme().panel, (easeInOutSine(frame() / 15) + 1) / 2) : modeColor(mode())
 
   const text = () => textarea?.plainText ?? ""
 
@@ -84,14 +97,23 @@ export function Prompt(props: {
   return (
     <box flexDirection="column" backgroundColor={theme().bg}>
       <Show when={busy()}>
-        <text fg={theme().warning} wrapMode="none">
-          {" "}
-          {FRAMES[frame()]} Working… esc to interrupt
-        </text>
+        <box height={1} flexDirection="row" paddingLeft={1} flexShrink={0} backgroundColor={theme().bg}>
+          <text fg={theme().warning} wrapMode="none" flexShrink={0}>
+            {spinner(SPINNERS.dots, frame())}{" "}
+          </text>
+          <ColorText text={verb()} colors={statusColors()} />
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+            {"  "}{elapsed()}s
+          </text>
+          <box flexGrow={1} minWidth={0} />
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+            esc to interrupt
+          </text>
+        </box>
       </Show>
       <box
         border={["left"]}
-        borderColor={modeColor(mode())}
+        borderColor={leftBorder()}
         backgroundColor={theme().panel}
         paddingLeft={1}
         paddingRight={1}
@@ -116,6 +138,12 @@ export function Prompt(props: {
             if (next === "/") props.onPalette()
           }}
         />
+        <box height={1} flexDirection="row" justifyContent="flex-end">
+          <text wrapMode="none" flexShrink={0}>
+            <span style={{ fg: modeColor(mode()) }}>{modeName()}</span>
+            <span style={{ fg: theme().muted }}> · tab to switch</span>
+          </text>
+        </box>
       </box>
     </box>
   )

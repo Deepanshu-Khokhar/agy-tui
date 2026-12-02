@@ -2,6 +2,8 @@
 // config pickers, themes and sessions so they all behave the same way.
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
+import { easeOutCubic, gradient, mix, useEntrance } from "../anim"
+import { ColorText } from "../Gradient"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
 import { theme } from "../theme"
 
@@ -37,6 +39,7 @@ export function SelectDialog(props: {
 }) {
   const [query, setQuery] = createSignal("")
   const [selected, setSelected] = createSignal(0)
+  const entrance = useEntrance(160)
 
   createEffect(
     on(
@@ -117,23 +120,38 @@ export function SelectDialog(props: {
         minWidth={40}
         maxWidth={80}
         backgroundColor={theme().panel}
-        border
-        borderColor={theme().borderActive}
+        borderStyle="rounded"
+        borderColor={mix(theme().border, theme().borderActive, easeOutCubic(entrance()))}
         title={props.title}
         titleAlignment="left"
         flexDirection="column"
         padding={1}
       >
-        <input
-          focused
-          value={query()}
-          placeholder={props.placeholder ?? "Type to filter…"}
-          placeholderColor={theme().muted}
-          backgroundColor={theme().panel}
-          textColor={theme().text}
-          onInput={value => setQuery(value)}
-        />
-        <box height={1} />
+        <box height={1} flexDirection="row" paddingLeft={1} flexShrink={0}>
+          <ColorText text="◆" colors={gradient(theme().gradient, 1)} />
+          <text fg={theme().muted} wrapMode="none">
+            {"  "}{props.title}
+          </text>
+        </box>
+        <box height={1} flexDirection="row" flexShrink={0}>
+          <text fg={theme().primary} wrapMode="none" flexShrink={0}>
+            {"❯ "}
+          </text>
+          <input
+            focused
+            value={query()}
+            placeholder={props.placeholder ?? "Type to filter…"}
+            placeholderColor={theme().muted}
+            backgroundColor={theme().panel}
+            textColor={theme().text}
+            onInput={value => setQuery(value)}
+          />
+        </box>
+        <box height={1} flexShrink={0}>
+          <text fg={theme().border} wrapMode="none">
+            {"─".repeat(60)}
+          </text>
+        </box>
         <Show
           when={filtered().length > 0}
           fallback={
@@ -152,7 +170,10 @@ export function SelectDialog(props: {
                 overflow="hidden"
                 backgroundColor={row.index === selection() ? theme().element : undefined}
               >
-                <text fg={theme().text} wrapMode="none">
+                <text fg={row.index === selection() ? theme().primary : theme().muted} wrapMode="none" flexShrink={0}>
+                  {row.index === selection() ? "▸ " : "  "}
+                </text>
+                <text fg={theme().text} wrapMode="none" flexShrink={0}>
                   {row.item.label}
                 </text>
                 <Show when={row.item.description}>
@@ -161,7 +182,7 @@ export function SelectDialog(props: {
                     {row.item.description}
                   </text>
                 </Show>
-                <box flexGrow={1} />
+                <box flexGrow={1} minWidth={0} />
                 <Show when={row.item.hint}>
                   <text fg={theme().muted} wrapMode="none" flexShrink={0}>
                     {"  "}
@@ -172,10 +193,16 @@ export function SelectDialog(props: {
             )}
           </For>
         </Show>
-        <box height={1} />
-        <text fg={theme().muted} wrapMode="none">
-          {props.footer ?? "↑/↓ move · enter select · esc close"}
-        </text>
+        <box height={1} flexShrink={0} />
+        <box height={1} flexDirection="row" flexShrink={0}>
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+            {props.footer ?? "↑/↓ move · enter select · esc close"}
+          </text>
+          <box flexGrow={1} minWidth={0} />
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+            {filtered().length ? `${selection() + 1}/${filtered().length}` : "0/0"}
+          </text>
+        </box>
       </box>
     </box>
   )
