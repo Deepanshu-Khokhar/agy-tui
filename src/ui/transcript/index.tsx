@@ -1,9 +1,13 @@
+// Transcript blocks: user panel, streamed markdown, thoughts, tool cards,
+// plans and notices. Colors come from the theme; motion stops with animations.
 import { For, Show, createMemo, type Accessor } from "solid-js"
 import { SyntaxStyle } from "@opentui/core"
-import { useRenderer } from "@opentui/solid"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { ToolCallUpdate, ToolKind, ToolStatus } from "../../acp/types"
 import type { Session } from "../../state/session"
 import type { TranscriptItem } from "../../state/store"
+import { SPINNERS, gradient, shimmer, spinner, useFrame } from "../anim"
+import { ColorText } from "../Gradient"
 import { theme, type ColorToken, type Theme } from "../theme"
 import { unifiedDiff } from "./diff"
 import {
@@ -15,7 +19,7 @@ import {
 } from "./format"
 
 const STATUS_GLYPH: Record<ToolStatus, string> = {
-  pending: "◌",
+  pending: "○",
   in_progress: "◌",
   completed: "✓",
   failed: "✗",
@@ -40,9 +44,8 @@ const KIND_ICON: Record<ToolKind, string> = {
   other: "•",
 }
 
-// @opentui/solid types `span` without TextNodeOptions (no fg/bg) and its
-// reconciler stringifies a text's `content` prop, so colored runs are separate
-// text renderables in a row.
+// The reconciler stringifies a text's `content` prop, so colored runs stay in
+// separate text renderables. See Gradient.tsx for the span-based helper.
 type Item = TranscriptItem
 type AssistantItem = Extract<Item, { kind: "assistant" }>
 type ThoughtItem = Extract<Item, { kind: "thought" }>
@@ -108,53 +111,78 @@ function relativeLocation(tool: ToolCallUpdate, cwd: string): string | undefined
   return location.line === undefined ? path : `${path}:${location.line}`
 }
 
-function planMarker(status: string): string {
-  if (status === "completed") return "[x]"
-  if (status === "in_progress") return "[~]"
-  return "[ ]"
-}
-
 function UserBlock(props: { item: Item & { kind: "user" } }) {
   return (
     <box
       flexDirection="column"
       backgroundColor={theme().panel}
       border={["left"]}
+      borderStyle="heavy"
       borderColor={theme().primary}
       paddingLeft={1}
       paddingRight={1}
     >
-      <text fg={theme().text} wrapMode="word">
+      <text fg={theme().muted} wrapMode="word" flexShrink={1}>
+        you
+      </text>
+      <text fg={theme().text} wrapMode="word" flexShrink={1}>
         {props.item.text}
       </text>
     </box>
   )
 }
 
-function AssistantBlock(props: { item: AssistantItem; streaming: boolean; syntax: Accessor<SyntaxStyle> }) {
+/** Brand-colored "◆ agy" marker; the diamond spins while a block streams. */
+function AssistantHeader(props: { streaming: boolean }) {
+  const frame = useFrame(10, () => props.streaming)
+  const glyph = () => (props.streaming ? spinner(SPINNERS.star, frame()) : "◆")
   return (
-    <markdown
-      content={props.item.text}
-      syntaxStyle={props.syntax()}
-      streaming={props.streaming}
-      fg={theme().text}
-    />
+    <box flexDirection="row" flexShrink={0}>
+      <ColorText text={glyph()} colors={gradient(theme().gradient, 1)} />
+      <text fg={theme().muted}> agy</text>
+    </box>
+  )
+}
+
+function AssistantBlock(props: { item: AssistantItem; streaming: boolean; first: boolean; syntax: Accessor<SyntaxStyle> }) {
+  return (
+    <box flexDirection="column">
+      <Show when={props.first}>
+        <AssistantHeader streaming={props.streaming} />
+      </Show>
+      <markdown
+        content={props.item.text}
+        syntaxStyle={props.syntax()}
+        streaming={props.streaming}
+        fg={theme().text}
+      />
+    </box>
   )
 }
 
 function ThoughtBlock(props: { item: ThoughtItem; expanded: boolean }) {
+  const word = "Thinking"
+  const frame = useFrame(12, () => props.expanded)
+  const colors = () =>
+    shimmer(word.length, frame(), theme().muted, theme().text, 3)
   return (
     <Show
       when={props.expanded}
       fallback={
-        <text fg={theme().muted} wrapMode="word">
-          <i>Thinking: {thoughtPreview(props.item.text)}</i>
+        <text fg={theme().muted} wrapMode="word" flexShrink={1}>
+          <i>✻ Thought · {thoughtLines(props.item.text)} line{thoughtLines(props.item.text) === 1 ? "" : "s"} · {thoughtPreview(props.item.text, 56)}</i>
         </text>
       }
     >
-      <text fg={theme().muted} wrapMode="word">
-        <i>{props.item.text.trim()}</i>
-      </text>
+      <box flexDirection="column" border={["left"]} borderColor={theme().border} paddingLeft={1}>
+        <box flexDirection="row" flexShrink={0}>
+          <text fg={theme().muted}>✻ </text>
+          <ColorText text={word} colors={colors()} />
+        </box>
+        <text fg={theme().muted} wrapMode="word" flexShrink={1}>
+          <i>{props.item.text.trim()}</i>
+        </text>
+      </box>
     </Show>
   )
 }
@@ -162,6 +190,9 @@ function ThoughtBlock(props: { item: ThoughtItem; expanded: boolean }) {
 function ToolCard(props: { item: ToolItem; cwd: string; syntax: Accessor<SyntaxStyle> }) {
   const tool = () => props.item.tool
   const status = (): ToolStatus => tool().status ?? "pending"
+  const running = () => status() === "pending" || status() === "in_progress"
+  const frame = useFrame(10, running)
+  const glyph = () => (running() ? spinner(SPINNERS.dots, frame()) : STATUS_GLYPH[status()])
   const kind = (): ToolKind => tool().kind ?? "other"
   const title = () => tool().title ?? tool().name ?? "tool"
   const exitCode = () => {
@@ -201,10 +232,22 @@ function ToolCard(props: { item: ToolItem; cwd: string; syntax: Accessor<SyntaxS
   }
 
   return (
-    <box flexDirection="column" backgroundColor={theme().panel} marginLeft={1} paddingLeft={1} paddingRight={1}>
+    <box
+      flexDirection="column"
+      backgroundColor={theme().panel}
+      border={["left"]}
+      borderColor={theme()[STATUS_COLOR[status()]]}
+      marginLeft={1}
+      paddingLeft={1}
+      paddingRight={1}
+    >
       <box flexDirection="row">
-        <text fg={theme()[STATUS_COLOR[status()]]}>{STATUS_GLYPH[status()]} </text>
-        <text fg={theme().muted}>{KIND_ICON[kind()]} </text>
+        <text fg={theme()[STATUS_COLOR[status()]]} flexShrink={0}>
+          {glyph()}{" "}
+        </text>
+        <text fg={theme().secondary} flexShrink={0}>
+          {KIND_ICON[kind()]}{" "}
+        </text>
         <text fg={theme().text} flexShrink={1} wrapMode="word">
           {title()}
           {exitSuffix()}
@@ -233,13 +276,18 @@ function ToolCard(props: { item: ToolItem; cwd: string; syntax: Accessor<SyntaxS
       </Show>
 
       <Show when={!diffContent() && commandOutput()}>
-        <text fg={theme().muted} wrapMode="word">
-          {commandOutput()}
-        </text>
+        <box flexDirection="row" backgroundColor={theme().element}>
+          <text fg={theme().muted} flexShrink={0} wrapMode="none">
+            $ 
+          </text>
+          <text fg={theme().text} flexShrink={1} wrapMode="word">
+            {commandOutput()}
+          </text>
+        </box>
       </Show>
 
       <Show when={!diffContent() && kind() !== "execute" && location()}>
-        <text fg={theme().muted} wrapMode="word">
+        <text fg={theme().muted} wrapMode="word" flexShrink={1}>
           {location()}
         </text>
       </Show>
@@ -247,17 +295,45 @@ function ToolCard(props: { item: ToolItem; cwd: string; syntax: Accessor<SyntaxS
   )
 }
 
+const PLAN_PULSE = ["◐", "◓", "◑", "◒"]
+
+function planMarker(status: string, frame = 0): string {
+  if (status === "completed") return "✓"
+  if (status === "in_progress") return spinner(PLAN_PULSE, frame)
+  return "○"
+}
+
+function thoughtLines(text: string): number {
+  return text.trim().split("\n").length
+}
+
 function PlanBlock(props: { item: PlanItem }) {
+  const entries = () => props.item.entries
+  const done = () => entries().filter(entry => entry.status === "completed").length
+  const total = () => entries().length
+  const frame = useFrame(8, () => entries().some(entry => entry.status === "in_progress"))
+  const cells = () => {
+    const count = total() === 0 ? 0 : Math.round((done() / total()) * 10)
+    return "▰".repeat(count) + "▱".repeat(10 - count)
+  }
+  const colorFor = (status: string): ColorToken =>
+    status === "completed" ? "success" : status === "in_progress" ? "warning" : "muted"
   return (
-    <box flexDirection="column">
-      <text fg={theme().muted}>Plan</text>
-      <For each={props.item.entries}>
+    <box flexDirection="column" border={["left"]} borderColor={theme().borderActive} paddingLeft={1}>
+      <box flexDirection="row" flexShrink={0}>
+        <text fg={theme().primary}>Plan </text>
+        <text fg={theme().muted}>{done()}/{total()} </text>
+        <text fg={theme().success} wrapMode="none">
+          {cells()}
+        </text>
+      </box>
+      <For each={entries()}>
         {entry => (
           <box flexDirection="row">
-            <text fg={entry.status === "completed" ? theme().success : theme().muted}>
-              {planMarker(entry.status)}{" "}
+            <text fg={theme()[colorFor(entry.status)]} flexShrink={0}>
+              {planMarker(entry.status, frame())}{" "}
             </text>
-            <text fg={theme().text} flexShrink={1} wrapMode="word">
+            <text fg={entry.status === "pending" ? theme().muted : theme().text} flexShrink={1} wrapMode="word">
               {entry.content}
             </text>
           </box>
@@ -268,10 +344,16 @@ function PlanBlock(props: { item: PlanItem }) {
 }
 
 function NoticeBlock(props: { item: NoticeItem }) {
+  const error = () => props.item.tone === "error"
   return (
-    <text fg={props.item.tone === "error" ? theme().error : theme().muted} wrapMode="word">
-      ! {props.item.text}
-    </text>
+    <box flexDirection="row">
+      <text fg={error() ? theme().error : theme().muted} flexShrink={0}>
+        {error() ? "✗ " : "ℹ "}
+      </text>
+      <text fg={error() ? theme().error : theme().muted} wrapMode="word" flexShrink={1}>
+        {props.item.text}
+      </text>
+    </box>
   )
 }
 
@@ -279,6 +361,7 @@ function TranscriptItemView(props: {
   item: Item
   last: boolean
   busy: boolean
+  firstAssistant: boolean
   cwd: string
   syntax: Accessor<SyntaxStyle>
 }) {
@@ -290,6 +373,7 @@ function TranscriptItemView(props: {
         <AssistantBlock
           item={props.item}
           streaming={props.busy && props.last}
+          first={props.firstAssistant}
           syntax={props.syntax}
         />
       )
@@ -306,11 +390,13 @@ function TranscriptItemView(props: {
 
 export function Transcript(props: { session: Session }) {
   const syntax = useSyntaxStyle()
+  const dimensions = useTerminalDimensions()
   const items = () => props.session.state.items
   const busy = () => props.session.state.status === "busy"
+  const narrow = () => dimensions().width < 100
 
   return (
-    <scrollbox flexGrow={1} stickyScroll stickyStart="bottom" paddingLeft={2} paddingRight={2}>
+    <scrollbox flexGrow={1} stickyScroll stickyStart="bottom" paddingLeft={narrow() ? 1 : 2} paddingRight={narrow() ? 1 : 2}>
       <box flexDirection="column" gap={1}>
         <For each={items()}>
           {(item, index) => (
@@ -318,6 +404,10 @@ export function Transcript(props: { session: Session }) {
               item={item}
               last={index() === items().length - 1}
               busy={busy()}
+              firstAssistant={
+                item.kind === "assistant" &&
+                (index() === 0 || items()[index() - 1].kind !== "assistant")
+              }
               cwd={props.session.state.cwd}
               syntax={syntax}
             />

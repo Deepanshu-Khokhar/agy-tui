@@ -1,10 +1,24 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
+import { SPINNERS } from "../src/ui/anim"
 import { createSession } from "../src/state/session"
+import { setAnimations } from "../src/ui/prefs"
 import { Transcript } from "../src/ui/transcript"
 import { unifiedDiff } from "../src/ui/transcript/diff"
 import { cleanCommandOutput, relativePath, thoughtPreview } from "../src/ui/transcript/format"
 import { fakeAgent } from "./fake-agent"
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!()
+})
+
+async function idleSession() {
+  const fake = fakeAgent()
+  const s = createSession("/work", fake.transport)
+  await s.actions.start()
+  return s
+}
 
 test("transcript renders the recorded edit-and-shell turn", async () => {
   const fake = fakeAgent()
@@ -13,6 +27,10 @@ test("transcript renders the recorded edit-and-shell turn", async () => {
   await s.actions.send("edit a.txt")
 
   const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 40 })
+  cleanups.push(() => {
+    t.dispose()
+    s.actions.quit()
+  })
   try {
     await t.renderOnce()
     await t.renderOnce()
@@ -74,4 +92,100 @@ test("format helpers clean agy output and shorten paths", () => {
   expect(relativePath("/elsewhere/a.txt", "/work")).toBe("/elsewhere/a.txt")
   expect(thoughtPreview("a\n  b", 80)).toBe("a b")
   expect(thoughtPreview("x".repeat(100), 10)).toBe("xxxxxxxxxx…")
+})
+
+test("a running tool shows a dots-spinner glyph and a completed tool shows ✓", async () => {
+  const s = await idleSession()
+  s.setState("items", [
+    {
+      kind: "tool",
+      id: "running",
+      tool: { toolCallId: "running", kind: "execute", status: "in_progress", title: "sleep 2" },
+    },
+    {
+      kind: "tool",
+      id: "done",
+      tool: { toolCallId: "done", kind: "execute", status: "completed", title: "wc -l a.txt" },
+    },
+  ])
+  const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 24 })
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  expect(SPINNERS.dots.some(glyph => frame.includes(glyph))).toBe(true)
+  expect(frame).toContain("✓")
+  expect(frame).toContain("sleep 2")
+  expect(frame).toContain("wc -l a.txt")
+})
+
+test("a plan shows progress as 2/5 and a 10-cell bar", async () => {
+  const s = await idleSession()
+  s.setState("items", [
+    {
+      kind: "plan",
+      id: "p1",
+      entries: [
+        { content: "Read files", status: "completed" },
+        { content: "Write code", status: "completed" },
+        { content: "Run tests", status: "in_progress" },
+        { content: "Review diff", status: "pending" },
+        { content: "Ship it", status: "pending" },
+      ],
+    },
+  ])
+  const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 24 })
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  expect(frame).toContain("Plan")
+  expect(frame).toContain("2/5")
+  expect(frame).toContain("▰▰▰▰▱▱▱▱▱▱")
+  expect(frame).toContain("Read files")
+  expect(frame).toContain("Run tests")
+})
+
+test("with animations off the stream markers render a clean static frame", async () => {
+  setAnimations(false)
+  try {
+    const s = await idleSession()
+    s.setState({
+      status: "busy",
+      items: [
+        { kind: "user", id: "u", text: "hi" },
+        { kind: "assistant", id: "a", text: "working" },
+        {
+          kind: "tool",
+          id: "t",
+          tool: { toolCallId: "t", kind: "read", status: "in_progress", title: "a.txt" },
+        },
+      ],
+    })
+    const t = await testRender(() => <Transcript session={s} />, { width: 100, height: 20 })
+    await t.renderOnce()
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("◆ agy")
+    expect(frame).toContain("working")
+    expect(frame).toContain("a.txt")
+  } finally {
+    setAnimations(true)
+  }
+})
+
+test("transcript captures frames at 120x36 and 80x24", async () => {
+  const s = await idleSession()
+  await s.actions.send("edit a.txt")
+  s.setState("items", [
+    { kind: "user", id: "u", text: "edit a.txt" },
+    {
+      kind: "tool",
+      id: "t",
+      tool: { toolCallId: "t", kind: "execute", status: "completed", title: "wc -l a.txt", rawOutput: { output: "2 a.txt" } },
+    },
+    { kind: "assistant", id: "a", text: "Done — replaced the line." },
+  ])
+  for (const [width, height] of [[120, 36], [80, 24]] as const) {
+    const t = await testRender(() => <Transcript session={s} />, { width, height })
+    await t.renderOnce()
+    await t.renderOnce()
+    console.log(`--- ${width}x${height} ---\n${t.captureCharFrame()}`)
+    t.dispose()
+  }
 })
