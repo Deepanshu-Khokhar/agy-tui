@@ -1,12 +1,70 @@
 // Tabbed settings: every model, effort level, mode, theme and interface
-// preference in one place. STUB: owned by the "settings" worker.
-import { useKeyboard } from "@opentui/solid"
+// preference in one place. A full-screen overlay with a centred panel.
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import type { ScrollBoxRenderable } from "@opentui/core"
+import type { ConfigOption } from "../../acp/types"
 import type { Session } from "../../state/session"
-import { isEscape, isPress } from "../keys"
-import { theme } from "../theme"
+import { easeInOutSine, easeOutCubic, gradient, mix, useEntrance, useFrame } from "../anim"
+import { ColorText } from "../Gradient"
+import { configOption, effortMeter, modelFamily, type ConfigId, type ModelFamily } from "../config"
+import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
+import { animations, setAnimations, setSidebar, sidebar } from "../prefs"
+import { applyTheme, setTheme, theme, themes } from "../theme"
+import { modeColor } from "../StatusBar"
 
 export const SETTINGS_TABS = ["model", "effort", "mode", "theme", "interface", "keys"] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
+
+const TAB_LABELS: Record<SettingsTab, string> = {
+  model: "Model",
+  effort: "Effort",
+  mode: "Mode",
+  theme: "Theme",
+  interface: "Interface",
+  keys: "Keys",
+}
+
+const FAMILY_LABELS: Record<ModelFamily, string> = {
+  gemini: "Gemini",
+  claude: "Claude",
+  gpt: "GPT",
+  other: "Other",
+}
+
+const FAMILY_ORDER: ModelFamily[] = ["gemini", "claude", "gpt", "other"]
+
+const EFFORT_HINTS: Record<string, string> = {
+  low: "quick answers",
+  medium: "balanced",
+  high: "deep reasoning",
+  xhigh: "maximum reasoning, slower",
+}
+
+const KEY_ROWS: [string, string][] = [
+  ["enter", "send"],
+  ["shift+enter", "newline"],
+  ["/", "commands"],
+  ["ctrl+p", "palette"],
+  ["ctrl+s", "settings"],
+  ["tab / shift+tab", "mode"],
+  ["ctrl+t", "effort"],
+  ["ctrl+n", "new session"],
+  ["ctrl+l", "sessions"],
+  ["ctrl+b", "sidebar"],
+  ["esc", "interrupt or close"],
+  ["ctrl+c", "interrupt, clear, quit"],
+]
+
+/** Rows of the active tab. Headers are not selectable. */
+interface Row {
+  key: string
+  label: string
+  description?: string
+  hint?: string
+  header?: boolean
+  value?: string
+}
 
 export function SettingsDialog(props: {
   session: Session
@@ -15,16 +73,444 @@ export function SettingsDialog(props: {
   resetKey: string
   onClose: () => void
 }) {
-  useKeyboard(key => {
-    if (isPress(key) && isEscape(key)) {
-      key.preventDefault()
-      props.onClose()
+  const dimensions = useTerminalDimensions()
+  const [tab, setTab] = createSignal<SettingsTab>(props.tab)
+  const [selected, setSelected] = createSignal(0)
+  const [applied, setApplied] = createSignal("")
+  // Theme shown when the dialog opened, restored when it is dismissed.
+  const [restoreTheme] = createSignal(theme().name)
+  // Position of the sliding underline, in tab-index units.
+  const [underline, setUnderline] = createSignal(SETTINGS_TABS.indexOf(props.tab))
+  const [slideFrom, setSlideFrom] = createSignal(SETTINGS_TABS.indexOf(props.tab))
+  const [slideStart, setSlideStart] = createSignal(-1)
+  const entrance = useEntrance(200)
+  useFrame(60, () => slideStart() >= 0) // drives the underline slide
+  const feedbackFrame = useFrame(20, () => applied().length > 0 && feedback() > 0)
+  const [feedbackStart, setFeedbackStart] = createSignal(0)
+  const feedback = () =>
+    applied() ? Math.max(0, 1 - (feedbackFrame() - feedbackStart()) / 20) : 0
+
+  const state = () => props.session.state
+  // The Effort tab maps to agy's "thought_level" config option.
+  const configId = (tab: SettingsTab): ConfigId =>
+    tab === "effort" ? "thought_level" : (tab as ConfigId)
+  const option = (tab: SettingsTab) => configOption(state(), configId(tab))
+  const currentValue = (tab: SettingsTab) => option(tab)?.currentValue
+
+  const rows = createMemo<Row[]>(() => {
+    switch (tab()) {
+      case "model": {
+        const config = option("model")
+        if (!config || config.options.length === 0) return []
+        const groups = new Map<ModelFamily, ConfigOption["options"]>()
+        for (const family of FAMILY_ORDER) {
+          const group = config.options.filter(o => modelFamily(o.value) === family)
+          if (group.length > 0) groups.set(family, group)
+        }
+        const out: Row[] = []
+        for (const [family, group] of groups) {
+          out.push({ key: "h:" + family, label: FAMILY_LABELS[family], header: true })
+          for (const item of group) out.push({ key: item.value, label: item.name, hint: item.value, value: item.value })
+        }
+        return out
+      }
+      case "effort": {
+        const config = option("effort")
+        if (!config) return []
+        return config.options.map((item, i) => ({
+          key: item.value,
+          label: item.name,
+          description: item.description ?? EFFORT_HINTS[item.value] ?? "",
+          hint: effortMeter(i, config.options.length),
+          value: item.value,
+        }))
+      }
+      case "mode": {
+        const config = option("mode")
+        if (!config) return []
+        return config.options.map(item => ({
+          key: item.value,
+          label: item.name,
+          description: item.description,
+          value: item.value,
+        }))
+      }
+      case "theme":
+        return Object.keys(themes).map(name => ({ key: name, label: name, value: name }))
+      case "interface":
+        return [
+          { key: "animations", label: "Animations", hint: animations() ? "on" : "off", value: "animations" },
+          { key: "sidebar", label: "Sidebar", hint: sidebar() ? "on" : "off", value: "sidebar" },
+        ]
+      case "keys":
+        return KEY_ROWS.map(([key, label]) => ({ key, label, hint: label, header: true }))
     }
   })
+
+  const selectable = createMemo(() => rows().filter(r => !r.header))
+  const selection = () => {
+    const length = selectable().length
+    return length === 0 ? 0 : Math.max(0, Math.min(selected(), length - 1))
+  }
+  const current = () => selectable()[selection()]
+
+  // Reset to the requested tab, cursor on the current value, whenever reopened.
+  createEffect(
+    on(
+      () => props.resetKey,
+      () => {
+        setTab(props.tab)
+        setSelected(0)
+        setApplied("")
+        setUnderline(SETTINGS_TABS.indexOf(props.tab))
+        setSlideFrom(SETTINGS_TABS.indexOf(props.tab))
+        setSlideStart(-1)
+        const index = rows().findIndex(r => !r.header && r.value === option(props.tab)?.currentValue)
+        if (index >= 0) setSelected(index)
+      },
+      { defer: true },
+    ),
+  )
+
+  // Keep the selected row in view inside the scrolling list window.
+  let list: ScrollBoxRenderable | undefined
+  createEffect(
+    on(selection, () => {
+      const row = current()
+      if (row && list) list.scrollChildIntoView(row.key, { align: "nearest" })
+    }),
+  )
+
+  // Live preview on the Theme tab; a cursor move re-colours the whole app.
+  createEffect(
+    on(
+      () => (tab() === "theme" ? current()?.key : undefined),
+      name => {
+        if (name) setTheme(name)
+      },
+      { defer: true },
+    ),
+  )
+
+  const move = (delta: number) => {
+    const length = selectable().length
+    if (length === 0) return
+    setSelected(Math.max(0, Math.min(selection() + delta, length - 1)))
+  }
+
+  const goTab = (index: number) => {
+    if (SETTINGS_TABS[index] === tab()) return
+    const next = ((index % SETTINGS_TABS.length) + SETTINGS_TABS.length) % SETTINGS_TABS.length
+    setSlideFrom(underline())
+    setUnderline(next)
+    setSlideStart(performance.now())
+    setTab(SETTINGS_TABS[next])
+    setSelected(0)
+    setApplied("")
+    const currentRow = rows().findIndex(r => !r.header && r.value === option(SETTINGS_TABS[next])?.currentValue)
+    if (currentRow >= 0) setSelected(currentRow)
+  }
+
+  const flash = (label: string) => {
+    setFeedbackStart(feedbackFrame())
+    setApplied(label)
+  }
+
+  const apply = () => {
+    const row = current()
+    if (!row) return
+    switch (tab()) {
+      case "model":
+        void props.session.actions.setConfig("model", row.key)
+        flash(row.label + " applied")
+        return
+      case "effort":
+        void props.session.actions.setConfig("thought_level", row.key)
+        flash(row.label + " applied")
+        return
+      case "mode":
+        void props.session.actions.setConfig("mode", row.key)
+        flash(row.label + " applied")
+        return
+      case "theme":
+        applyTheme(row.key)
+        flash(row.label + " applied")
+        return
+      case "interface":
+        if (row.key === "animations") {
+          setAnimations(!animations())
+          flash("Animations " + (animations() ? "on" : "off"))
+        } else {
+          setSidebar(!sidebar())
+          flash("Sidebar " + (sidebar() ? "on" : "off"))
+        }
+        return
+      case "keys":
+        return
+    }
+  }
+
+  const close = () => {
+    // A preview is not a choice: leaving without enter keeps the old theme.
+    setTheme(restoreTheme())
+    props.onClose()
+  }
+
+  useKeyboard(key => {
+    if (!isPress(key)) return
+    if (isEscape(key)) {
+      key.preventDefault()
+      close()
+      return
+    }
+    if (key.name === "left" || key.name === "arrowleft") {
+      key.preventDefault()
+      goTab(SETTINGS_TABS.indexOf(tab()) - 1)
+      return
+    }
+    if (key.name === "right" || key.name === "arrowright") {
+      key.preventDefault()
+      goTab(SETTINGS_TABS.indexOf(tab()) + 1)
+      return
+    }
+    if (key.name === "tab") {
+      key.preventDefault()
+      goTab(SETTINGS_TABS.indexOf(tab()) + (key.shift ? -1 : 1))
+      return
+    }
+    if (/^[1-6]$/.test(key.name) && !key.ctrl && !key.meta) {
+      key.preventDefault()
+      goTab(Number(key.name) - 1)
+      return
+    }
+    if (isUp(key)) {
+      key.preventDefault()
+      move(-1)
+      return
+    }
+    if (isDown(key)) {
+      key.preventDefault()
+      move(1)
+      return
+    }
+    if (isEnter(key) || key.name === "space") {
+      key.preventDefault()
+      apply()
+    }
+  })
+
+  const panelWidth = () => Math.min(96, Math.max(56, Math.round(dimensions().width * 0.9)))
+  const panelHeight = () => Math.min(30, Math.max(16, Math.round(dimensions().height * 0.8)))
+  const listHeight = () => Math.max(3, panelHeight() - 9)
+  const borderColor = () => mix(theme().border, theme().borderActive, easeOutCubic(entrance()))
+
+  const underlinePos = () => {
+    const start = slideStart()
+    if (start < 0 || !animations()) return underline()
+    const elapsed = performance.now() - start
+    if (elapsed >= 150) return underline()
+    return slideFrom() + (underline() - slideFrom()) * easeInOutSine(elapsed / 150)
+  }
+  const tabCell = Math.max(...SETTINGS_TABS.map(t => TAB_LABELS[t].length)) + 4
+  const isCurrent = (row: Row) => option(tab())?.currentValue === row.value
+  const markerColor = (row: Row) =>
+    tab() === "mode" && isCurrent(row) ? modeColor(row.value) : isCurrent(row) ? theme().primary : theme().muted
+  const active = (row: Row) => selectable()[selection()]?.key === row.key
+
   return (
-    <box position="absolute" top={0} left={0} width="100%" height="100%" alignItems="center" justifyContent="center" zIndex={100}>
-      <box width="70%" border borderColor={theme().borderActive} backgroundColor={theme().panel} title="Settings" padding={1}>
-        <text fg={theme().text}>Settings: {props.tab}</text>
+    <box
+      position="absolute"
+      top={0}
+      left={0}
+      width="100%"
+      height="100%"
+      alignItems="center"
+      justifyContent="center"
+      zIndex={100}
+      backgroundColor={mix(theme().bg, theme().panel, 0.25)}
+    >
+      <box
+        width={panelWidth()}
+        height={panelHeight()}
+        maxHeight="100%"
+        border
+        borderStyle="rounded"
+        borderColor={borderColor()}
+        backgroundColor={theme().panel}
+        paddingLeft={1}
+        paddingRight={1}
+        paddingTop={1}
+        paddingBottom={0}
+        flexDirection="column"
+      >
+        {/* Title */}
+        <box height={1} flexDirection="row" alignItems="center" gap={1}>
+          <ColorText text="◆" colors={gradient(theme().gradient, 1)} />
+          <text fg={mix(theme().panel, theme().text, entrance())} wrapMode="none" flexShrink={0}>
+            <strong>Settings</strong>
+          </text>
+          <box flexGrow={1} />
+          <Show when={applied() && feedback() > 0}>
+            <text fg={theme().success} wrapMode="none" flexShrink={0}>
+              {"✓ " + applied()}
+            </text>
+          </Show>
+        </box>
+        <box height={1} />
+
+        {/* Tab strip */}
+        <box height={1} flexDirection="row" gap={1} paddingLeft={1}>
+          <For each={SETTINGS_TABS}>
+            {name => (
+              <text
+                fg={tab() === name ? theme().primary : theme().muted}
+                bg={tab() === name ? theme().element : undefined}
+                wrapMode="none"
+                flexShrink={0}
+              >
+                {` ${TAB_LABELS[name]} `}
+              </text>
+            )}
+          </For>
+        </box>
+        <box height={1} flexDirection="row" paddingLeft={1}>
+          <For each={SETTINGS_TABS}>
+            {name => (
+              <text fg={tab() === name ? theme().primary : theme().border} wrapMode="none" flexShrink={0}>
+                {" ".repeat(TAB_LABELS[name].length + 2)}
+              </text>
+            )}
+          </For>
+        </box>
+        {/* Sliding accent: active tab gets "━━", the others a faint rule. */}
+        <box height={1} flexDirection="row" paddingLeft={1}>
+          <For each={SETTINGS_TABS}>
+            {(name, i) => (
+              <text
+                fg={tab() === name ? theme().accent : theme().border}
+                wrapMode="none"
+                flexShrink={0}
+              >
+                {tab() === name ? "━━" : "─".repeat(TAB_LABELS[name].length + 2)}
+              </text>
+            )}
+          </For>
+          <text fg={theme().accent} wrapMode="none" flexShrink={0}>
+            {" ".repeat(Math.round(underlinePos() * tabCell))}
+          </text>
+        </box>
+        <box height={1} />
+
+        {/* Content */}
+        <Show
+          when={rows().length > 0}
+          fallback={
+            <box flexGrow={1} justifyContent="center">
+              <text fg={theme().muted} wrapMode="none">
+                {tab() === "model" ? "agy has not sent the model list yet" : "No settings available yet"}
+              </text>
+            </box>
+          }
+        >
+          <scrollbox
+            ref={list}
+            flexGrow={1}
+            height={listHeight()}
+            verticalScrollbarOptions={{ visible: false }}
+            horizontalScrollbarOptions={{ visible: false }}
+          >
+            <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+              <For each={rows()}>
+                {row => (
+                  <Show
+                    when={!row.header}
+                    fallback={
+                      <text fg={theme().muted} wrapMode="none" flexShrink={1}>
+                        <strong>{row.label}</strong>
+                      </text>
+                    }
+                  >
+                    <box
+                      id={row.key}
+                      height={1}
+                      flexDirection="row"
+                      gap={1}
+                      backgroundColor={active(row) ? theme().element : undefined}
+                    >
+                      <text fg={markerColor(row)} wrapMode="none" flexShrink={0}>
+                        {isCurrent(row) ? "●" : "○"}
+                      </text>
+                      <Show when={tab() === "effort" && row.hint}>
+                        <ColorText text={row.hint!} colors={gradient(theme().gradient, row.hint!.length)} />
+                      </Show>
+                      <text
+                        fg={active(row) ? theme().text : theme().muted}
+                        wrapMode="none"
+                        flexShrink={1}
+                      >
+                        {row.label}
+                      </text>
+                      <Show when={tab() === "theme"}>
+                        <ColorText
+                          text="██████"
+                          colors={[
+                            themes[row.key]?.primary ?? theme().primary,
+                            themes[row.key]?.secondary ?? theme().secondary,
+                            themes[row.key]?.accent ?? theme().accent,
+                            themes[row.key]?.success ?? theme().success,
+                            themes[row.key]?.warning ?? theme().warning,
+                            themes[row.key]?.error ?? theme().error,
+                          ]}
+                        />
+                        <ColorText
+                          text={"█".repeat(12)}
+                          colors={gradient(themes[row.key]?.gradient ?? theme().gradient, 12)}
+                        />
+                      </Show>
+                      <Show when={tab() === "interface"}>
+                        <text
+                          fg={row.hint === "on" ? theme().success : theme().muted}
+                          wrapMode="none"
+                          flexShrink={0}
+                        >
+                          {row.hint === "on" ? "●━━ on" : "━━○ off"}
+                        </text>
+                      </Show>
+                      <box flexGrow={1} />
+                      <Show when={row.description && tab() !== "keys"}>
+                        <text fg={theme().muted} wrapMode="none" flexShrink={1}>
+                          {row.description}
+                        </text>
+                      </Show>
+                      <Show
+                        when={row.hint && tab() !== "theme" && tab() !== "effort" && tab() !== "interface"}
+                      >
+                        <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+                          {row.hint}
+                        </text>
+                      </Show>
+                    </box>
+                  </Show>
+                )}
+              </For>
+            </box>
+          </scrollbox>
+          <Show when={selectable().length > listHeight()}>
+            <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+              {`  ${selection() + 1}/${selectable().length}`}
+            </text>
+          </Show>
+        </Show>
+
+        <box height={1} />
+        <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+          {"  ←/→ tabs · ↑/↓ move · enter apply · esc close"}
+        </text>
+        <Show when={tab() === "interface"}>
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>
+            {"  sidebar needs at least 110 columns"}
+          </text>
+        </Show>
       </box>
     </box>
   )
