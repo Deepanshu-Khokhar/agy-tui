@@ -1,0 +1,21 @@
+{
+  "name": "agy-tui",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.12",
+    "@opentui/solid": "^0.9.12",
+    "solid-js": "^1.9.12"
+  },
+  "bin": {
+    "agy-tui": "src/index.tsx"
+  },
+  "scripts": {
+    "dev": "bun src/index.tsx",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p ."
+  }
+}
