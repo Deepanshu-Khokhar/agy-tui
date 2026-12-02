@@ -1,6 +1,6 @@
 // Generic centered list dialog with a filter box. Used for the command palette,
 // config pickers, themes and sessions so they all behave the same way.
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
 import { theme } from "../theme"
@@ -30,12 +30,24 @@ export function SelectDialog(props: {
   placeholder?: string
   emptyText?: string
   footer?: string
+  resetKey?: string
   filter?: (item: SelectItem, query: string) => boolean
   onSelect: (item: SelectItem) => void
   onClose: () => void
 }) {
   const [query, setQuery] = createSignal("")
   const [selected, setSelected] = createSignal(0)
+
+  createEffect(
+    on(
+      () => props.resetKey,
+      () => {
+        setQuery("")
+        setSelected(0)
+      },
+      { defer: true },
+    ),
+  )
 
   const filtered = createMemo(() => {
     const match = props.filter ?? defaultFilter
@@ -114,6 +126,7 @@ export function SelectDialog(props: {
       >
         <input
           focused
+          value={query()}
           placeholder={props.placeholder ?? "Type to filter…"}
           placeholderColor={theme().muted}
           backgroundColor={theme().panel}
