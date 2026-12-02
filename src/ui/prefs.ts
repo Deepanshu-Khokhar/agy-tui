@@ -60,3 +60,11 @@ export function setSidebar(on: boolean): void {
   setSidebarSignal(on)
   savePrefs({ sidebar: on })
 }
+
+/** Forget the file and return to defaults. For tests, which share one process. */
+export function resetPrefs(): void {
+  file = undefined
+  stored = {}
+  setAnimationsSignal(true)
+  setSidebarSignal(true)
+}
