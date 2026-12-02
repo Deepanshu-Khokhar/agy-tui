@@ -5,7 +5,7 @@ import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ConfigOption } from "../../acp/types"
 import type { Session } from "../../state/session"
-import { easeInOutSine, easeOutCubic, gradient, mix, useEntrance, useFrame } from "../anim"
+import { easeOutCubic, gradient, mix, useEntrance, useFrame } from "../anim"
 import { ColorText } from "../Gradient"
 import { configOption, effortMeter, modelFamily, type ConfigId, type ModelFamily } from "../config"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
@@ -25,6 +25,17 @@ const TAB_LABELS: Record<SettingsTab, string> = {
   keys: "Keys",
 }
 
+/** Column where each tab cell starts in the strip, and the cell width (label plus one space each side). */
+const TAB_GAP = 1
+const tabWidth = (i: number) => TAB_LABELS[SETTINGS_TABS[i]].length + 2
+const tabStart = (i: number) => {
+  let x = 0
+  for (let j = 0; j < i; j++) x += tabWidth(j) + TAB_GAP
+  return x
+}
+const STRIP_WIDTH = tabStart(SETTINGS_TABS.length - 1) + tabWidth(SETTINGS_TABS.length - 1)
+const SLIDE_FRAMES = 5 // 150 ms at 30 fps
+
 const FAMILY_LABELS: Record<ModelFamily, string> = {
   gemini: "Gemini",
   claude: "Claude",
@@ -40,6 +51,8 @@ const EFFORT_HINTS: Record<string, string> = {
   high: "deep reasoning",
   xhigh: "maximum reasoning, slower",
 }
+
+const KEY_WIDTH = 16
 
 const KEY_ROWS: [string, string][] = [
   ["enter", "send"],
@@ -79,12 +92,12 @@ export function SettingsDialog(props: {
   const [applied, setApplied] = createSignal("")
   // Theme shown when the dialog opened, restored when it is dismissed.
   const [restoreTheme] = createSignal(theme().name)
-  // Position of the sliding underline, in tab-index units.
-  const [underline, setUnderline] = createSignal(SETTINGS_TABS.indexOf(props.tab))
+  // The underline slides from the previous tab to the active one; the clock stops when it lands.
   const [slideFrom, setSlideFrom] = createSignal(SETTINGS_TABS.indexOf(props.tab))
-  const [slideStart, setSlideStart] = createSignal(-1)
+  const [sliding, setSliding] = createSignal(false)
+  const [slideStartFrame, setSlideStartFrame] = createSignal(0)
+  const slideFrame = useFrame(30, sliding)
   const entrance = useEntrance(200)
-  useFrame(60, () => slideStart() >= 0) // drives the underline slide
   const feedbackFrame = useFrame(20, () => applied().length > 0 && feedback() > 0)
   const [feedbackStart, setFeedbackStart] = createSignal(0)
   const feedback = () =>
@@ -143,7 +156,7 @@ export function SettingsDialog(props: {
           { key: "sidebar", label: "Sidebar", hint: sidebar() ? "on" : "off", value: "sidebar" },
         ]
       case "keys":
-        return KEY_ROWS.map(([key, label]) => ({ key, label, hint: label, header: true }))
+        return KEY_ROWS.map(([key, label]) => ({ key, label: key, description: label, value: key }))
     }
   })
 
@@ -162,9 +175,8 @@ export function SettingsDialog(props: {
         setTab(props.tab)
         setSelected(0)
         setApplied("")
-        setUnderline(SETTINGS_TABS.indexOf(props.tab))
         setSlideFrom(SETTINGS_TABS.indexOf(props.tab))
-        setSlideStart(-1)
+        setSliding(false)
         const index = rows().findIndex(r => !r.header && r.value === option(props.tab)?.currentValue)
         if (index >= 0) setSelected(index)
       },
@@ -201,9 +213,9 @@ export function SettingsDialog(props: {
   const goTab = (index: number) => {
     if (SETTINGS_TABS[index] === tab()) return
     const next = ((index % SETTINGS_TABS.length) + SETTINGS_TABS.length) % SETTINGS_TABS.length
-    setSlideFrom(underline())
-    setUnderline(next)
-    setSlideStart(performance.now())
+    setSlideFrom(SETTINGS_TABS.indexOf(tab()))
+    setSlideStartFrame(slideFrame())
+    setSliding(true)
     setTab(SETTINGS_TABS[next])
     setSelected(0)
     setApplied("")
@@ -304,14 +316,25 @@ export function SettingsDialog(props: {
   const listHeight = () => Math.max(3, panelHeight() - 9)
   const borderColor = () => mix(theme().border, theme().borderActive, easeOutCubic(entrance()))
 
-  const underlinePos = () => {
-    const start = slideStart()
-    if (start < 0 || !animations()) return underline()
-    const elapsed = performance.now() - start
-    if (elapsed >= 150) return underline()
-    return slideFrom() + (underline() - slideFrom()) * easeInOutSine(elapsed / 150)
+  const slideProgress = () => {
+    if (!sliding() || !animations()) return 1
+    const t = Math.min(1, (slideFrame() - slideStartFrame()) / SLIDE_FRAMES)
+    if (t >= 1) queueMicrotask(() => setSliding(false))
+    return easeOutCubic(t)
   }
-  const tabCell = Math.max(...SETTINGS_TABS.map(t => TAB_LABELS[t].length)) + 4
+  /** Underline row: a heavy accent segment under the active tab over a faint rule. */
+  const underlineColors = () => {
+    const to = SETTINGS_TABS.indexOf(tab())
+    const from = slideFrom()
+    const k = slideProgress()
+    const x = Math.round(tabStart(from) + (tabStart(to) - tabStart(from)) * k)
+    const w = Math.round(tabWidth(from) + (tabWidth(to) - tabWidth(from)) * k)
+    return Array.from({ length: STRIP_WIDTH }, (_, i) => (i >= x && i < x + w ? theme().accent : theme().border))
+  }
+  const underlineText = () => {
+    const colors = underlineColors()
+    return colors.map(c => (c === theme().accent ? "━" : "─")).join("")
+  }
   const isCurrent = (row: Row) => option(tab())?.currentValue === row.value
   const markerColor = (row: Row) =>
     tab() === "mode" && isCurrent(row) ? modeColor(row.value) : isCurrent(row) ? theme().primary : theme().muted
@@ -359,7 +382,7 @@ export function SettingsDialog(props: {
         <box height={1} />
 
         {/* Tab strip */}
-        <box height={1} flexDirection="row" gap={1} paddingLeft={1}>
+        <box height={1} flexDirection="row" gap={TAB_GAP} paddingLeft={1}>
           <For each={SETTINGS_TABS}>
             {name => (
               <text
@@ -374,30 +397,7 @@ export function SettingsDialog(props: {
           </For>
         </box>
         <box height={1} flexDirection="row" paddingLeft={1}>
-          <For each={SETTINGS_TABS}>
-            {name => (
-              <text fg={tab() === name ? theme().primary : theme().border} wrapMode="none" flexShrink={0}>
-                {" ".repeat(TAB_LABELS[name].length + 2)}
-              </text>
-            )}
-          </For>
-        </box>
-        {/* Sliding accent: active tab gets "━━", the others a faint rule. */}
-        <box height={1} flexDirection="row" paddingLeft={1}>
-          <For each={SETTINGS_TABS}>
-            {(name, i) => (
-              <text
-                fg={tab() === name ? theme().accent : theme().border}
-                wrapMode="none"
-                flexShrink={0}
-              >
-                {tab() === name ? "━━" : "─".repeat(TAB_LABELS[name].length + 2)}
-              </text>
-            )}
-          </For>
-          <text fg={theme().accent} wrapMode="none" flexShrink={0}>
-            {" ".repeat(Math.round(underlinePos() * tabCell))}
-          </text>
+          <ColorText text={underlineText()} colors={underlineColors()} />
         </box>
         <box height={1} />
 
@@ -437,19 +437,37 @@ export function SettingsDialog(props: {
                       gap={1}
                       backgroundColor={active(row) ? theme().element : undefined}
                     >
-                      <text fg={markerColor(row)} wrapMode="none" flexShrink={0}>
-                        {isCurrent(row) ? "●" : "○"}
-                      </text>
+                      <Show
+                        when={tab() !== "keys"}
+                        fallback={
+                          <text fg={theme().primary} wrapMode="none" flexShrink={0}>
+                            {row.label.padEnd(KEY_WIDTH)}
+                          </text>
+                        }
+                      >
+                        <text fg={markerColor(row)} wrapMode="none" flexShrink={0}>
+                          {isCurrent(row) ? "●" : "○"}
+                        </text>
+                      </Show>
                       <Show when={tab() === "effort" && row.hint}>
                         <ColorText text={row.hint!} colors={gradient(theme().gradient, row.hint!.length)} />
                       </Show>
-                      <text
-                        fg={active(row) ? theme().text : theme().muted}
-                        wrapMode="none"
-                        flexShrink={1}
+                      <Show
+                        when={tab() !== "keys"}
+                        fallback={
+                          <text fg={theme().text} wrapMode="none" flexShrink={1}>
+                            {row.description}
+                          </text>
+                        }
                       >
-                        {row.label}
-                      </text>
+                        <text
+                          fg={active(row) ? theme().text : theme().muted}
+                          wrapMode="none"
+                          flexShrink={1}
+                        >
+                          {row.label}
+                        </text>
+                      </Show>
                       <Show when={tab() === "theme"}>
                         <ColorText
                           text="██████"

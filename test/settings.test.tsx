@@ -124,3 +124,50 @@ test("sidebar shows models at 120 columns but not at 100", async () => {
   console.log("=== NO SIDEBAR 100x30 ===\n" + narrowFrame)
   expect(narrowFrame).not.toContain("MODELS")
 })
+
+test("keys tab lists each shortcut with what it does", async () => {
+  const { t } = await setup(120, 40)
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.mockInput.pressKey("6")
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  console.log("--- keys tab ---\n" + frame)
+  expect(frame).toMatch(/ctrl\+b\s+sidebar/)
+  expect(frame).toMatch(/esc\s+interrupt or close/)
+})
+
+test("tab underline lands under the active tab", async () => {
+  const { t } = await setup(120, 40)
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.mockInput.pressKey("4")
+  await Bun.sleep(250)
+  await t.renderOnce()
+  const lines = t.captureCharFrame().split("\n")
+  const strip = lines.findIndex(line => line.includes("Model") && line.includes("Interface"))
+  const label = lines[strip].indexOf(" Theme ")
+  const under = lines[strip + 1]
+  expect(under.slice(label, label + " Theme ".length)).toBe("━".repeat(" Theme ".length))
+  expect(under.slice(label - 3, label)).not.toContain("━")
+})
+
+test("sidebar context bar fills in a visible color", async () => {
+  const { session, t } = await setup(120, 40)
+  session.setState("context", { used: 50_000, size: 100_000 })
+  await t.renderOnce()
+  const frame = t.captureCharFrame()
+  console.log("--- sidebar 120x40 ---\n" + frame)
+  const lines = frame.split("\n")
+  // The context bar is the only row with both filled and empty cells (the home logo has no ░).
+  const row = lines.findIndex(line => line.includes("█") && line.includes("░"))
+  expect(row).toBeGreaterThan(-1)
+  const fgAt = (column: number) => {
+    let x = 0
+    for (const span of t.captureSpans().lines[row].spans as any[]) {
+      if (column < x + span.text.length) return Array.from(span.fg.buffer as ArrayLike<number>)
+      x += span.text.length
+    }
+  }
+  // Filled and empty cells must differ, or the bar shows nothing.
+  expect(fgAt(lines[row].lastIndexOf("█"))).not.toEqual(fgAt(lines[row].indexOf("░")))
+  expect(frame).toContain("50K / 100K (50%)")
+})
