@@ -4,7 +4,7 @@ import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-j
 import { useKeyboard } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import type { Session } from "../state/session"
-import { SPINNERS, easeInOutSine, mix, shimmer, spinner, useFrame } from "./anim"
+import { SPINNERS, mix, pulse, shimmer, spinner, useFrame } from "./anim"
 import { ColorText } from "./Gradient"
 import { currentName } from "./config"
 import { isEnter, isPress, isShiftEnter } from "./keys"
@@ -38,10 +38,12 @@ export function Prompt(props: {
     if (busy()) setBusySince(previous => previous ?? Date.now())
     else setBusySince(null)
   })
-  const elapsed = createMemo(() => {
+  // Reads frame() so the seconds advance with the spinner clock.
+  const elapsed = () => {
+    frame()
     const start = busySince()
     return start === null ? 0 : Math.floor((Date.now() - start) / 1000)
-  })
+  }
 
   const lastItem = () => props.session.state.items[props.session.state.items.length - 1]
   const verb = () => (lastItem()?.kind === "thought" ? "Thinking" : "Working")
@@ -52,7 +54,7 @@ export function Prompt(props: {
   })
 
   const leftBorder = () =>
-    busy() ? mix(modeColor(mode()), theme().panel, (easeInOutSine(frame() / 15) + 1) / 2) : modeColor(mode())
+    busy() ? mix(modeColor(mode()), theme().panel, 0.6 * pulse(frame(), 15)) : modeColor(mode())
 
   const text = () => textarea?.plainText ?? ""
 

@@ -78,3 +78,13 @@ test("permission dialog shows its options", async () => {
   expect(frame).toContain("[A] Always allow")
   expect(frame).toContain("[d] Deny")
 })
+
+test("busy timer counts up", async () => {
+  const { session, t } = await setup(100, 24)
+  session.setState("status", "busy")
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toMatch(/Working\s+0s/)
+  await Bun.sleep(1150)
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toMatch(/Working\s+1s/)
+})

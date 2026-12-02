@@ -42,6 +42,9 @@ export function useEntrance(ms = 220, fps = 30): Accessor<number> {
 export const easeOutCubic = (t: number): number => 1 - Math.pow(1 - t, 3)
 export const easeInOutSine = (t: number): number => -(Math.cos(Math.PI * t) - 1) / 2
 
+/** Smooth 0 → 1 → 0 wave that repeats every `period` frames. */
+export const pulse = (frame: number, period: number): number => (1 - Math.cos((2 * Math.PI * frame) / period)) / 2
+
 /** Spinner frame sets. Pick one per purpose and keep it. */
 export const SPINNERS = {
   dots: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],

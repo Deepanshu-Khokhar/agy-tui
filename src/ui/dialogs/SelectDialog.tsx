@@ -122,15 +122,14 @@ export function SelectDialog(props: {
         backgroundColor={theme().panel}
         borderStyle="rounded"
         borderColor={mix(theme().border, theme().borderActive, easeOutCubic(entrance()))}
-        title={props.title}
-        titleAlignment="left"
         flexDirection="column"
         padding={1}
       >
         <box height={1} flexDirection="row" paddingLeft={1} flexShrink={0}>
           <ColorText text="◆" colors={gradient(theme().gradient, 1)} />
-          <text fg={theme().muted} wrapMode="none">
-            {"  "}{props.title}
+          <text fg={theme().text} wrapMode="none">
+            {"  "}
+            <strong>{props.title}</strong>
           </text>
         </box>
         <box height={1} flexDirection="row" flexShrink={0}>
@@ -147,9 +146,9 @@ export function SelectDialog(props: {
             onInput={value => setQuery(value)}
           />
         </box>
-        <box height={1} flexShrink={0}>
+        <box height={1} flexShrink={0} overflow="hidden">
           <text fg={theme().border} wrapMode="none">
-            {"─".repeat(60)}
+            {"─".repeat(200)}
           </text>
         </box>
         <Show

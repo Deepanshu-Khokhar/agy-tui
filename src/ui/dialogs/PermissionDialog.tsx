@@ -4,15 +4,15 @@ import { For, Show, createSignal } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import type { PermissionOption } from "../../acp/types"
 import type { Session } from "../../state/session"
-import { easeInOutSine, mix, useFrame } from "../anim"
+import { mix, pulse, useFrame } from "../anim"
 import { isEnter, isEscape, isPress } from "../keys"
 import { theme } from "../theme"
 
-/** Short key, label and the option kind each shortcut picks. */
+/** Shortcut key for an option kind; the label is agy's own option name. */
 function optionView(option: PermissionOption): { key: string; label: string } {
-  if (option.kind === "allow_once") return { key: "a", label: "Allow once" }
-  if (option.kind === "allow_always") return { key: "A", label: "Always allow" }
-  if (option.kind === "reject_once") return { key: "d", label: "Deny" }
+  if (option.kind === "allow_once") return { key: "a", label: option.name }
+  if (option.kind === "allow_always") return { key: "A", label: option.name }
+  if (option.kind === "reject_once") return { key: "d", label: option.name }
   return { key: "↵", label: option.name }
 }
 
@@ -22,7 +22,7 @@ export function PermissionDialog(props: { session: Session }) {
 
   const pending = () => props.session.state.permission
   const options = () => pending()?.options ?? []
-  const alertColor = () => mix(theme().warning, theme().text, (easeInOutSine(frame() / 10) + 1) / 2)
+  const alertColor = () => mix(theme().warning, theme().text, pulse(frame(), 10))
 
   const selection = () => {
     const length = options().length
