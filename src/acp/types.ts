@@ -6,6 +6,13 @@ export type ContentBlock =
   | { type: "image"; data: string; mimeType: string }
   | { type: "resource_link"; uri: string; name?: string }
 
+export interface McpServer {
+  name: string
+  command: string
+  args: string[]
+  env: { name: string; value: string }[]
+}
+
 export type ToolStatus = "pending" | "in_progress" | "completed" | "failed"
 
 export type ToolKind =

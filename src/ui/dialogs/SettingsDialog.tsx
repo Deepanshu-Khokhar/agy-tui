@@ -9,7 +9,18 @@ import { easeOutCubic, gradient, mix, useEntrance, useFrame } from "../anim"
 import { ColorText } from "../Gradient"
 import { configOption, effortMeter, modelFamily, type ConfigId, type ModelFamily } from "../config"
 import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
-import { animations, billionContext, contextPanel, sessionPanel, setAnimations, setBillionContext, setContextPanel, setSessionPanel } from "../prefs"
+import {
+  animations,
+  billionContext,
+  codebaseMemory,
+  contextPanel,
+  sessionPanel,
+  setAnimations,
+  setBillionContext,
+  setCodebaseMemory,
+  setContextPanel,
+  setSessionPanel,
+} from "../prefs"
 import { CONTEXT_MIN_COLUMNS, SESSIONS_MIN_COLUMNS } from "../layout"
 import { applyTheme, setTheme, theme, themes } from "../theme"
 import { modeColor } from "../StatusBar"
@@ -86,6 +97,7 @@ interface Row {
 export function SettingsDialog(props: {
   session: Session
   viaBili?: boolean
+  withCodebaseMemory?: boolean
   tab: SettingsTab
   /** Changes each time the dialog is opened; reset local state when it changes. */
   resetKey: string
@@ -163,6 +175,8 @@ export function SettingsDialog(props: {
           { key: "context-panel", label: "Context panel", hint: contextPanel() ? "on" : "off", value: "context-panel" },
           { key: "billion-context", label: "Billion Context · next launch", hint: billionContext() ? "on" : "off",
             description: props.viaBili ? "This run: via bili" : "This run: direct", value: "billion-context" },
+          { key: "codebase-memory", label: "Codebase Memory · next launch", hint: codebaseMemory() ? "on" : "off",
+            description: props.withCodebaseMemory ? "This run: attached" : "This run: skipped", value: "codebase-memory" },
         ]
       case "keys":
         return KEY_ROWS.map(([key, label]) => ({ key, label: key, description: label, value: key }))
@@ -271,6 +285,10 @@ export function SettingsDialog(props: {
         } else if (row.key === "billion-context") {
           const on = !billionContext()
           if (setBillionContext(on)) flash(on ? "Next launch: via bili" : "Next launch: direct")
+          else flash("Could not save launch preference", true)
+        } else if (row.key === "codebase-memory") {
+          const on = !codebaseMemory()
+          if (setCodebaseMemory(on)) flash(on ? "Next launch: codebase-memory on" : "Next launch: codebase-memory off")
           else flash("Could not save launch preference", true)
         }
         return
@@ -552,7 +570,9 @@ export function SettingsDialog(props: {
           <text fg={theme().muted} wrapMode="none" flexShrink={0}>
             {current()?.key === "billion-context"
               ? "  bili proxies model requests and stores history locally."
-              : `  Sessions: ${SESSIONS_MIN_COLUMNS}+ cols · Context: ${CONTEXT_MIN_COLUMNS}+ in chat`}
+              : current()?.key === "codebase-memory"
+                ? "  Passes codebase-memory-mcp to agy over ACP on session start."
+                : `  Sessions: ${SESSIONS_MIN_COLUMNS}+ cols · Context: ${CONTEXT_MIN_COLUMNS}+ in chat`}
           </text>
         </Show>
       </box>

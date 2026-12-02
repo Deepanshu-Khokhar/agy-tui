@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
 // Entry point: parse argv, create the ACP session, render the app and connect.
 import { render } from "@opentui/solid"
-import { spawnAgy } from "./acp/client"
+import { resolveCodebaseMemory, spawnAgy } from "./acp/client"
 import { isAgentId } from "./agents"
 import { DEFAULT_AGENT, installTitanLead, verifyDefaultAgent } from "./primary-agent"
 import { createSession } from "./state/session"
 import { App } from "./ui/App"
-import { billionContext, loadPrefs, setAnimations } from "./ui/prefs"
+import { billionContext, codebaseMemory, loadPrefs, setAnimations } from "./ui/prefs"
 import { setTheme, theme, themes } from "./ui/theme"
 
 const USAGE = `agy-tui — terminal UI for Antigravity CLI
 
 Usage: agy-tui [options]
 
-Starts Antigravity through Billion Context (bili) by default.
+Starts Antigravity through Billion Context (bili) with codebase-memory-mcp by default.
 
 Options:
   -c, --continue       Resume the most recent session in this directory
@@ -23,6 +23,8 @@ Options:
       --install-titan-lead  Install the portable user profile if absent, then exit
       --billion-context     Use bili for this run even if turned off in Settings
       --no-billion-context  Skip bili and launch agy directly for this run
+      --codebase-memory     Attach codebase-memory-mcp for this run even if turned off in Settings
+      --no-codebase-memory  Skip attaching codebase-memory-mcp for this run
       --theme <name>   Color theme (${Object.keys(themes).join(", ")})
       --no-anim        Turn animations off (saved for next time)
   -h, --help           Show this help`
@@ -34,6 +36,7 @@ interface CliArgs {
   nativeAgent?: boolean
   install?: boolean
   billionContext?: boolean
+  codebaseMemory?: boolean
   theme?: string
   noAnim: boolean
   help: boolean
@@ -51,6 +54,10 @@ function parseArgs(argv: string[]): CliArgs | string {
       const on = arg === "--billion-context"
       if (args.billionContext !== undefined && args.billionContext !== on) return "Choose either --billion-context or --no-billion-context, not both."
       args.billionContext = on
+    } else if (arg === "--codebase-memory" || arg === "--no-codebase-memory") {
+      const on = arg === "--codebase-memory"
+      if (args.codebaseMemory !== undefined && args.codebaseMemory !== on) return "Choose either --codebase-memory or --no-codebase-memory, not both."
+      args.codebaseMemory = on
     } else if (arg === "--native-agent") {
       args.nativeAgent = true
     } else if (arg === "--install-titan-lead") {
@@ -137,10 +144,12 @@ async function main() {
 
   const agent = parsed.nativeAgent ? undefined : parsed.agent ?? DEFAULT_AGENT
   if (agent === DEFAULT_AGENT) verifyDefaultAgent()
+  const withCodebaseMemory = parsed.codebaseMemory ?? codebaseMemory()
+  const mcpServers = resolveCodebaseMemory(withCodebaseMemory)
   const viaBili = parsed.billionContext ?? billionContext()
-  const session = createSession(process.cwd(), spawnAgy(agent ? ["--agent", agent] : [], viaBili))
+  const session = createSession(process.cwd(), spawnAgy(agent ? ["--agent", agent] : [], viaBili), { mcpServers })
   try {
-    await render(() => <App session={session} agent={agent} viaBili={viaBili} />, {
+    await render(() => <App session={session} agent={agent} viaBili={viaBili} withCodebaseMemory={withCodebaseMemory} />, {
       exitOnCtrlC: false,
       // OpenTUI also destroys the renderer on SIGHUP/SIGTERM. Let the launcher
       // finish closing its own proxy; don't cut that short with process.exit().

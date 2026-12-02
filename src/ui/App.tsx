@@ -53,7 +53,7 @@ const relativeTime = (iso: string | undefined): string => {
   return new Date(time).toLocaleDateString()
 }
 
-export function App(props: { session: Session; agent?: string; viaBili?: boolean; onQuit?: () => void }) {
+export function App(props: { session: Session; agent?: string; viaBili?: boolean; withCodebaseMemory?: boolean; onQuit?: () => void }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const state = () => props.session.state
@@ -509,7 +509,11 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
               {state().error ?? "agy exited unexpectedly."}
             </text>
             <text fg={theme().muted} wrapMode="word">
-              {props.viaBili ? "Press ctrl+c to quit.\nDirect launch: agy-tui --no-billion-context" : "Press ctrl+c to quit"}
+              {[
+                "Press ctrl+c to quit.",
+                ...(props.viaBili ? ["Direct launch: agy-tui --no-billion-context"] : []),
+                ...(props.withCodebaseMemory ? ["Without codebase-memory-mcp: agy-tui --no-codebase-memory"] : []),
+              ].join("\n")}
             </text>
           </box>
         </box>
@@ -523,6 +527,7 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
         <SettingsDialog
           session={props.session}
           viaBili={props.viaBili}
+          withCodebaseMemory={props.withCodebaseMemory}
           tab={dialog()?.tab ?? "model"}
           resetKey={String(dialog()?.seq ?? "")}
           onClose={closing}

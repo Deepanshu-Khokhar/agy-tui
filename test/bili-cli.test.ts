@@ -61,7 +61,7 @@ afterEach(() => rm(root, { recursive: true, force: true }))
 
 /** Install fake CLIs. Pass `bili: false` to simulate a missing proxy. */
 async function installFakes(bili = true) {
-  for (const name of bili ? ["agy", "bili"] : ["agy"]) {
+  for (const name of bili ? ["agy", "bili", "codebase-memory-mcp"] : ["agy", "codebase-memory-mcp"]) {
     await writeFile(join(bin, name), FAKE)
     await chmod(join(bin, name), 0o755)
   }

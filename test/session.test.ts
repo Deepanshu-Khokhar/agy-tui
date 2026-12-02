@@ -457,3 +457,20 @@ test("a disconnect during a reply adds no stale turn stats", async () => {
   expect(s.state.status).toBe("error")
   expect(s.state.items.some(i => i.kind === "turn_stats")).toBe(false)
 })
+
+test("configured MCP servers are forwarded to both session/new and session/load", async () => {
+  const fake = fakeAgent()
+  const servers = [{ name: "codebase-memory-mcp", command: "/bin/codebase-memory-mcp", args: [], env: [] }]
+  const s = createSession("/work", fake.transport, { mcpServers: servers })
+  await s.actions.start()
+  await s.actions.load("saved-session")
+  await s.actions.newSession()
+
+  const newCalls = fake.sent.filter(m => m.method === "session/new")
+  const loadCalls = fake.sent.filter(m => m.method === "session/load")
+  expect(newCalls).toHaveLength(2)
+  expect(loadCalls).toHaveLength(1)
+  for (const call of [...newCalls, ...loadCalls]) {
+    expect(call.params.mcpServers).toEqual(servers)
+  }
+})

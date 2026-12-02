@@ -3,6 +3,7 @@ import type {
   ConfigOption,
   ContentBlock,
   InitializeResult,
+  McpServer,
   NewSessionResult,
   PermissionOutcome,
   PermissionRequest,
@@ -29,6 +30,23 @@ export interface Transport {
 export const CLOSE_GRACE_MS = 5000
 /** Time a TERMed process group gets before it is SIGKILLed. */
 export const KILL_ESCALATION_MS = 2000
+/** ACP server name for the installed codebase-memory-mcp binary. */
+export const CODEBASE_MEMORY_MCP_NAME = "codebase-memory-mcp"
+
+/**
+ * Resolves the installed `codebase-memory-mcp` binary from PATH for ACP `session/new` and `session/load`.
+ * Pass false to skip attaching it. A missing binary is an error, not a silent fallback.
+ */
+export function resolveCodebaseMemory(enabled = true): McpServer[] {
+  if (!enabled) return []
+  const command = Bun.which(CODEBASE_MEMORY_MCP_NAME, { PATH: process.env.PATH })
+  if (!command) {
+    throw new Error(
+      "codebase-memory-mcp was not found on PATH. Install codebase-memory-mcp, or run without it using --no-codebase-memory.",
+    )
+  }
+  return [{ name: CODEBASE_MEMORY_MCP_NAME, command, args: [], env: [] }]
+}
 
 /**
  * Starts `agy acp` through the installed bili launcher by default. Pass false for a direct launch.
@@ -201,13 +219,13 @@ export class AcpClient {
     })
   }
 
-  newSession(cwd: string) {
-    return this.request<NewSessionResult>("session/new", { cwd, mcpServers: [] })
+  newSession(cwd: string, mcpServers: McpServer[] = []) {
+    return this.request<NewSessionResult>("session/new", { cwd, mcpServers })
   }
 
   /** Replays history as session/update notifications, then resolves. */
-  loadSession(sessionId: string, cwd: string) {
-    return this.request<{ configOptions?: ConfigOption[] }>("session/load", { sessionId, cwd, mcpServers: [] })
+  loadSession(sessionId: string, cwd: string, mcpServers: McpServer[] = []) {
+    return this.request<{ configOptions?: ConfigOption[] }>("session/load", { sessionId, cwd, mcpServers })
   }
 
   listSessions(cwd?: string) {

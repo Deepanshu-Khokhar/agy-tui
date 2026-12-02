@@ -7,6 +7,7 @@ import { effortMeter, modelFamily } from "../src/ui/config"
 import {
   animations,
   billionContext,
+  codebaseMemory,
   contextPanel,
   loadPrefs,
   resetPrefs,
@@ -14,6 +15,7 @@ import {
   sessionPanel,
   setAnimations,
   setBillionContext,
+  setCodebaseMemory,
   setContextPanel,
   setSessionPanel,
   setSidebar,
@@ -219,15 +221,40 @@ test("Billion Context starts on without a preference and honours an explicit opt
 
 test("saving an unrelated preference in an older TUI preserves a newer opt-out", () => {
   const path = tempPrefsPath()
-  writeFileSync(path, JSON.stringify({ billionContext: true, theme: "nord" }))
+  writeFileSync(path, JSON.stringify({ billionContext: true, codebaseMemory: true, theme: "nord" }))
   loadPrefs(path)
-  // Simulate a second TUI saving a new launch choice before this one changes panels.
-  writeFileSync(path, JSON.stringify({ billionContext: false, theme: "nord" }))
+  // Simulate a second TUI saving new launch choices before this one changes panels.
+  writeFileSync(path, JSON.stringify({ billionContext: false, codebaseMemory: false, theme: "nord" }))
   setSessionPanel(false)
   const saved = JSON.parse(readFileSync(path, "utf8"))
   expect(saved.billionContext).toBe(false)
+  expect(saved.codebaseMemory).toBe(false)
   expect(saved.sessionPanel).toBe(false)
   expect(saved.theme).toBe("nord")
+})
+
+test("Codebase Memory starts on without a preference and honours an explicit opt-out", () => {
+  const path = tempPrefsPath()
+  loadPrefs(path)
+  expect(codebaseMemory()).toBe(true)
+  expect(existsSync(path)).toBe(false)
+  for (const value of [true, "true", "false", 1, null, false, undefined]) {
+    writeFileSync(path, JSON.stringify({ theme: "nord", codebaseMemory: value }))
+    loadPrefs(path)
+    expect(codebaseMemory()).toBe(value === undefined || value === true)
+  }
+  setAnimations(false)
+  expect(codebaseMemory()).toBe(true)
+  expect(setCodebaseMemory(false)).toBe(true)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ theme: "nord", animations: false, codebaseMemory: false })
+  resetPrefs()
+  expect(codebaseMemory()).toBe(true)
+  loadPrefs(path)
+  expect(codebaseMemory()).toBe(false)
+  loadPrefs(join(path, "unwritable"))
+  expect(setCodebaseMemory(false)).toBe(false)
+  expect(codebaseMemory()).toBe(true)
+  expect(JSON.parse(readFileSync(path, "utf8")).codebaseMemory).toBe(false)
 })
 
 test("reset returns every panel and motion setting to defaults", () => {

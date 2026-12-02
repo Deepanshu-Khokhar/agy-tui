@@ -1,12 +1,17 @@
 // Glue between AcpClient and the store. UI calls these actions; it never talks to ACP directly.
 import { AcpClient, spawnAgy, type Transport } from "../acp/client"
-import type { PermissionOutcome, SessionUpdate } from "../acp/types"
+import type { McpServer, PermissionOutcome, SessionUpdate } from "../acp/types"
 import { batch } from "solid-js"
 import { createAppStore } from "./store"
 import { monotonicClock, turnStats, type Clock } from "./turn-stats"
 
-export function createSession(cwd: string, transport: Transport = spawnAgy(), options: { now?: Clock } = {}) {
+export function createSession(
+  cwd: string,
+  transport: Transport = spawnAgy(),
+  options: { now?: Clock; mcpServers?: McpServer[] } = {},
+) {
   const now = options.now ?? monotonicClock
+  const mcpServers = [...(options.mcpServers ?? [])]
   const store = createAppStore(cwd)
   const { state, setState } = store
   // ACP can replay notifications before the session/load reply (and emit updates
@@ -63,8 +68,8 @@ export function createSession(cwd: string, transport: Transport = spawnAgy(), op
     if (state.status !== "starting") setState("status", "switching")
     try {
       const result = resumeId
-        ? { ...await client.loadSession(resumeId, cwd), sessionId: resumeId }
-        : await client.newSession(cwd)
+        ? { ...await client.loadSession(resumeId, cwd, mcpServers), sessionId: resumeId }
+        : await client.newSession(cwd, mcpServers)
       batch(() => {
         store.clearTranscript()
         setState({ sessionId: result.sessionId, config: [], commands: [], context: { used: 0, size: 0 } })

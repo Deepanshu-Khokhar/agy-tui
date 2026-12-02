@@ -24,10 +24,10 @@ level in one settings dialog, and native custom agents, all on top of the real
   The latest turn also stays at the top of the right panel, above conversation context.
 - **Everything in Settings.** `ctrl+s` lists every model, effort level, mode,
   theme and interface option that `agy` reports.
-- **Titan Lead by default.** Start with your installed `titan-lead`, choose
-  another primary agent with `--agent`, or use agy's own default with `--native-agent`.
 - **Long-chat memory by default.** Starting the TUI also starts [Billion Context](https://github.com/ranxianglei/billion-context).
   No flag or Settings change is needed. Use `--no-billion-context` for a direct run.
+- **Codebase Memory MCP by default.** Sessions also attach `codebase-memory-mcp`
+  over ACP so `agy` starts it automatically. Use `--no-codebase-memory` to skip it for a run.
 - **Two composer shortcuts.** `ctrl+r` searches the current conversation's
   prompts; `ctrl+f` finds a workspace filename and inserts its path into your draft.
 - **Custom agents.** Browse and create native Antigravity agents from `shift+tab`.
@@ -55,9 +55,8 @@ level in one settings dialog, and native custom agents, all on top of the real
 
 ## How it works
 
-agy-tui does not patch agy. By default it starts `agy acp --agent titan-lead` through `bili`
-and draws its own interface over agy's built-in Agent Client Protocol (ACP) server. ACP is the supported
-interface to the installed CLI, not a separate model backend. Google's
+agy-tui starts `agy` through `bili` by default and talks to it over the Agent Client
+Protocol (ACP). It does not patch the installed CLI or provide a separate model backend. Google's
 [public CLI repository](https://github.com/google-antigravity/antigravity-cli)
 contains documentation and examples, not the CLI source to fork. See the
 [Antigravity ACP docs](https://antigravity.google/docs/cli/acp/).
@@ -70,9 +69,9 @@ you ──keys──▶ agy-tui (Bun + OpenTUI + Solid) ──JSON-RPC/stdio─�
 
 ## Run
 
-For a normal launch, `agy` and `bili` must be on `PATH` and `agy` must be logged in
+For a normal launch, `agy`, `bili`, and `codebase-memory-mcp` must be on `PATH` and `agy` must be logged in
 (`agy` once interactively, or `agy acp --login`). See [Billion Context setup](#billion-context-for-long-chats)
-if `bili` isn't installed. A direct run needs only `agy`.
+if `bili` isn't installed, or pass `--no-codebase-memory` if `codebase-memory-mcp` isn't installed. A direct run without either needs only `agy`.
 
 ```bash
 bun install
@@ -85,13 +84,15 @@ it as `~/.local/bin/agy-tui`). Within this checkout use `bun run dev`:
 Bun 1.4.2 reads the source directory's `bunfig.toml` even for compiled binaries.
 
 ```bash
-agy-tui                      # start Titan Lead and Billion Context together
+agy-tui                      # start a session with Billion Context and codebase-memory-mcp
 agy-tui -c                   # continue the latest session for this folder
 agy-tui -r <id>              # resume a saved session by id
 agy-tui --agent reviewer     # ask agy to use a native primary agent
-agy-tui --native-agent       # use agy's own default; no Titan Lead required
+agy-tui --native-agent       # use agy's own default agent
 agy-tui --billion-context    # use bili even if turned off in Settings
 agy-tui --no-billion-context # launch agy directly for this run
+agy-tui --codebase-memory    # attach codebase-memory-mcp even if turned off in Settings
+agy-tui --no-codebase-memory # skip attaching codebase-memory-mcp for this run
 agy-tui --theme catppuccin
 agy-tui --no-anim            # turn animations off (remembered)
 ```
@@ -137,6 +138,20 @@ stop a shared proxy that another chat may still need.
 Billion Context can fold older turns into summaries. It does **not** give the model a
 billion-token native window. The context meter and cache-hit stats still show what `agy`
 reports; **via bili** identifies the launcher, not proof that a particular turn was folded.
+
+### Codebase Memory MCP
+
+By default `agy-tui` resolves `codebase-memory-mcp` on `PATH` and passes it to `agy`
+in ACP `session/new` and `session/load` (`mcpServers`), so `agy` starts it automatically
+for every session. For one run without it use `agy-tui --no-codebase-memory`. To keep
+skipping it on future launches, turn off **Ctrl+S → Interface → Codebase Memory · next launch**.
+CLI flags override only that run and do not change your saved preference.
+
+If `codebase-memory-mcp` is already configured in `~/.gemini/config/mcp_config.json`, `agy`
+deduplicates by server name and keeps your configured entry without starting a duplicate.
+Skipping the TUI attachment (`--no-codebase-memory` or turning the setting off) sends an
+empty ACP `mcpServers` list; it does not edit or remove servers in `~/.gemini/config/mcp_config.json`.
+A missing binary fails closed instead of silently falling back.
 
 ## Keys
 
@@ -201,7 +216,7 @@ restores the previous one.
 Themes: forest (default), antigravity, opencode, catppuccin, tokyonight, dracula,
 gruvbox, nord, rosepine, light.
 
-Theme, animations, the two panel choices and changes to the Billion Context launch preference are saved to
+Theme, animations, the two panel choices, and changes to the Billion Context and Codebase Memory launch preferences are saved to
 `$XDG_CONFIG_HOME/agy-tui/prefs.json` (default `~/.config/agy-tui/prefs.json`).
 `--theme` overrides the saved theme for one run.
 

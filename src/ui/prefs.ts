@@ -13,6 +13,8 @@ export interface Prefs {
   contextPanel?: boolean
   /** Launch through bili by default; false opts out on future launches. */
   billionContext?: boolean
+  /** Attach codebase-memory-mcp over ACP by default; false opts out on future launches. */
+  codebaseMemory?: boolean
 }
 
 const [animations, setAnimationsSignal] = createSignal(true)
@@ -21,11 +23,13 @@ const [contextPanel, setContextPanelSignal] = createSignal(true)
 // Missing is the normal first run. Don't treat a malformed value such as "false" as on.
 const prefersBili = (prefs: Prefs) => prefs.billionContext === undefined || prefs.billionContext === true
 const [billionContext, setBillionContextSignal] = createSignal(prefersBili({}))
+const prefersCodebaseMemory = (prefs: Prefs) => prefs.codebaseMemory === undefined || prefs.codebaseMemory === true
+const [codebaseMemory, setCodebaseMemorySignal] = createSignal(prefersCodebaseMemory({}))
 
 /** True while either panel is enabled. Ctrl+B and /sidebar toggle them together. */
 export const sidebar = () => sessionPanel() || contextPanel()
 
-export { animations, billionContext, contextPanel, sessionPanel }
+export { animations, billionContext, codebaseMemory, contextPanel, sessionPanel }
 
 let file: string | undefined
 let stored: Prefs = {}
@@ -58,6 +62,7 @@ export function loadPrefs(path = prefsPath()): Prefs {
   setSessionPanelSignal(typeof stored.sessionPanel === "boolean" ? stored.sessionPanel : legacy)
   setContextPanelSignal(typeof stored.contextPanel === "boolean" ? stored.contextPanel : legacy)
   setBillionContextSignal(prefersBili(stored))
+  setCodebaseMemorySignal(prefersCodebaseMemory(stored))
   return stored
 }
 
@@ -71,6 +76,7 @@ export function savePrefs(change: Prefs): boolean {
     }
     stored = next
     setBillionContextSignal(prefersBili(next))
+    setCodebaseMemorySignal(prefersCodebaseMemory(next))
     return true
   } catch {
     // Preferences are a convenience; a read-only home must not break the UI.
@@ -81,6 +87,11 @@ export function savePrefs(change: Prefs): boolean {
 /** Keep the saved launch choice separate from the transport of the running process. */
 export function setBillionContext(on: boolean): boolean {
   return savePrefs({ billionContext: on })
+}
+
+/** Keep the saved MCP launch choice separate from the servers attached to the running process. */
+export function setCodebaseMemory(on: boolean): boolean {
+  return savePrefs({ codebaseMemory: on })
 }
 
 export function setAnimations(on: boolean): void {
@@ -125,4 +136,5 @@ export function resetPrefs(): void {
   setSessionPanelSignal(true)
   setContextPanelSignal(true)
   setBillionContextSignal(prefersBili({}))
+  setCodebaseMemorySignal(prefersCodebaseMemory({}))
 }

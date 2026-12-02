@@ -16,10 +16,10 @@ afterEach(() => {
   resetPrefs()
 })
 
-async function setup(width = 120, height = 36, now?: () => number, viaBili = false) {
+async function setup(width = 120, height = 36, now?: () => number, viaBili = false, withCodebaseMemory = false) {
   const fake = fakeAgent()
   const session = createSession("/work", fake.transport, { now })
-  const t = await testRender(() => <App session={session} viaBili={viaBili} />, { width, height, kittyKeyboard: true })
+  const t = await testRender(() => <App session={session} viaBili={viaBili} withCodebaseMemory={withCodebaseMemory} />, { width, height, kittyKeyboard: true })
   cleanups.push(() => {
     t.dispose()
     session.actions.quit()
@@ -152,6 +152,35 @@ test("Billion Context separates this run's route from the saved preference; clic
   await t.renderOnce()
   expect(t.captureCharFrame()).toMatch(/next launch.*on.*This run: via bili/)
   expect(JSON.parse(readFileSync(prefs, "utf8")).billionContext).toBe(true)
+  expect(session.state.sessionId).toBe(id)
+  expect(fake.sent.length).toBe(count)
+})
+
+test("Codebase Memory separates this run's attachment from the saved preference; clicking never reconnects", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cbm-prefs-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const prefs = join(dir, "prefs.json")
+  loadPrefs(prefs)
+  const { t, fake, session } = await setup(80, 24, undefined, false, true)
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.mockInput.pressKey("5")
+  await t.renderOnce()
+  const before = t.captureCharFrame().split("\n")
+  const y = before.findIndex(row => row.includes("Codebase Memory"))
+  expect(y).toBeGreaterThan(-1)
+  expect(before[y]).toMatch(/next launch.*on.*This run: attached/)
+  const id = session.state.sessionId
+  const count = fake.sent.length
+  await t.mockMouse.click(before[y].indexOf("Codebase Memory"), y)
+  await t.renderOnce()
+  const afterOff = t.captureCharFrame()
+  expect(afterOff).toMatch(/next launch.*off.*This run: attached/)
+  expect(afterOff).toContain("Passes codebase-memory-mcp to agy over ACP")
+  expect(JSON.parse(readFileSync(prefs, "utf8")).codebaseMemory).toBe(false)
+  await t.mockInput.pressEnter()
+  await t.renderOnce()
+  expect(t.captureCharFrame()).toMatch(/next launch.*on.*This run: attached/)
+  expect(JSON.parse(readFileSync(prefs, "utf8")).codebaseMemory).toBe(true)
   expect(session.state.sessionId).toBe(id)
   expect(fake.sent.length).toBe(count)
 })
