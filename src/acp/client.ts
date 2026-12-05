@@ -133,10 +133,13 @@ function launch(argv: string[], wrapped: boolean): Transport {
         if (line.trim()) lineCb(line)
       }
     }
+    // A last message the agent wrote without a trailing newline before exiting.
+    buf += dec.decode()
+    if (buf.trim()) lineCb(buf)
   })()
   ;(async () => {
     const dec = new TextDecoder()
-    for await (const chunk of proc.stderr) stderrTail = (stderrTail + dec.decode(chunk)).slice(-2000)
+    for await (const chunk of proc.stderr) stderrTail = (stderrTail + dec.decode(chunk, { stream: true })).slice(-2000)
   })()
   proc.exited.then(code => {
     if (wrapped) groupAlive() // Remember an empty group; never signal a recycled pid on a later quit.
@@ -154,19 +157,28 @@ function launch(argv: string[], wrapped: boolean): Transport {
   }
 }
 
-type Pending = { resolve(v: any): void; reject(e: Error): void }
+type Pending = { resolve(v: any): void; reject(e: Error): void; timer?: ReturnType<typeof setTimeout> }
+
+/** Startup, session listing and config requests must not hang the UI forever. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
 
 export class AcpClient {
   private nextId = 0
   private pending = new Map<number, Pending>()
+  private closed = false
 
   constructor(
     private transport: Transport,
     private handlers: AcpHandlers,
+    private options: { requestTimeoutMs?: number } = {},
   ) {
     transport.onLine(line => this.receive(line))
     transport.onClose((code, tail) => {
-      for (const p of this.pending.values()) p.reject(new Error(`agy exited (${code}): ${tail}`))
+      this.closed = true
+      for (const p of this.pending.values()) {
+        if (p.timer) clearTimeout(p.timer)
+        p.reject(new Error(`agy exited (${code}): ${tail}`))
+      }
       this.pending.clear()
       handlers.onExit?.(code, tail)
     })
@@ -185,6 +197,7 @@ export class AcpClient {
       const p = this.pending.get(msg.id)
       if (!p) return
       this.pending.delete(msg.id)
+      if (p.timer) clearTimeout(p.timer)
       if (msg.error) p.reject(new Error(msg.error.message ?? "ACP error"))
       else p.resolve(msg.result)
     }
@@ -200,15 +213,37 @@ export class AcpClient {
     reply({ error: { code: -32601, message: `Method not supported: ${msg.method}` } })
   }
 
-  request<T = unknown>(method: string, params: object): Promise<T> {
+  /** A timeout of 0 disables the watchdog (used for a prompt that may run for minutes). */
+  request<T = unknown>(
+    method: string,
+    params: object,
+    timeoutMs = this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+  ): Promise<T> {
     const id = ++this.nextId
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      this.transport.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+      if (this.closed) {
+        reject(new Error("agy connection is closed"))
+        return
+      }
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+          if (!this.pending.delete(id)) return
+          reject(new Error(`agy did not answer ${method} within ${timeoutMs} ms`))
+        }, timeoutMs)
+        : undefined
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        this.transport.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+      } catch (error) {
+        this.pending.delete(id)
+        if (timer) clearTimeout(timer)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
   notify(method: string, params: object) {
+    if (this.closed) return
     this.transport.write(JSON.stringify({ jsonrpc: "2.0", method, params }))
   }
 
@@ -233,7 +268,9 @@ export class AcpClient {
   }
 
   prompt(sessionId: string, prompt: ContentBlock[]) {
-    return this.request<PromptResult>("session/prompt", { sessionId, prompt })
+    // A turn can legitimately run for a long time. The user can interrupt it;
+    // startup, listing and config requests are the ones with watchdogs.
+    return this.request<PromptResult>("session/prompt", { sessionId, prompt }, 0)
   }
 
   cancel(sessionId: string) {
@@ -246,6 +283,12 @@ export class AcpClient {
   }
 
   close(): void | Promise<void> {
+    this.closed = true
+    for (const p of this.pending.values()) {
+      if (p.timer) clearTimeout(p.timer)
+      p.reject(new Error("agy connection is closed"))
+    }
+    this.pending.clear()
     return this.transport.close()
   }
 }

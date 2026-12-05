@@ -11,7 +11,10 @@ export function loadFixture(name: string): any[] {
     .map(l => JSON.parse(l))
 }
 
-export function fakeAgent(fixture = "edit-and-shell.ndjson", options: { failNewAfterStart?: boolean; noSessionList?: boolean } = {}) {
+export function fakeAgent(
+  fixture = "edit-and-shell.ndjson",
+  options: { failNewAfterStart?: boolean; noSessionList?: boolean; sessions?: SessionSummary[]; holdPrompt?: boolean } = {},
+) {
   const msgs = loadFixture(fixture)
   const updates = msgs.filter(m => m.method === "session/update").map(m => m.params.update)
   const config = msgs.find(m => m.result?.configOptions)?.result.configOptions ?? []
@@ -20,7 +23,7 @@ export function fakeAgent(fixture = "edit-and-shell.ndjson", options: { failNewA
   let lineCb: (l: string) => void = () => {}
   const emit = (o: object) => queueMicrotask(() => lineCb(JSON.stringify(o)))
   let newest = 0
-  const saved: SessionSummary[] = [
+  const saved: SessionSummary[] = options.sessions ?? [
     { sessionId: "saved-session", cwd: "/work", title: "Saved conversation", updatedAt: "2026-11-01T12:00:00Z" },
     { sessionId: "other-workspace", cwd: "/elsewhere", title: "Unrelated project" },
   ]
@@ -65,6 +68,8 @@ export function fakeAgent(fixture = "edit-and-shell.ndjson", options: { failNewA
           })
         case "session/prompt":
           for (const u of updates) update(m.params.sessionId, u)
+          // A stuck agent: the request stays open so tests can exercise interrupts.
+          if (options.holdPrompt) return
           return queueMicrotask(() => reply(promptResult))
         case "session/cancel":
           return

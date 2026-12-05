@@ -6,14 +6,22 @@
 
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
-import { agentPaths, canBePrimary, listAgents, parseDefinition, saveAgentDefinition, type AgentDraft } from "./agents"
+import {
+  AGENT_ID_PATTERN,
+  MAX_DEFINITION_BYTES,
+  agentPaths,
+  canBePrimary,
+  listAgents,
+  parseDefinition,
+  saveAgentDefinition,
+  type AgentDraft,
+} from "./agents"
 
 /** The id used by `agy acp --agent <id>` for the bundled primary agent. */
 export const DEFAULT_AGENT = "titan-lead"
 
 const LISTING_TIMEOUT_MS = 4000
 const MAX_LISTING_BYTES = 64 * 1024
-const MAX_DEFINITION_BYTES = 64 * 1024
 
 /** Portable, host-agnostic guidance. No private or host-specific instructions. */
 export const TITAN_LEAD_DRAFT: AgentDraft = {
@@ -62,9 +70,13 @@ export function runAgentsCli(): AgentsListing {
       maxBuffer: MAX_LISTING_BYTES,
     })
   } catch (error) {
-    throw new DefaultAgentError(
-      `Could not run "agy agents": the Antigravity CLI (agy) was not found on PATH. Install the Antigravity CLI and make sure "agy" is on your PATH, then retry. ${GUIDANCE}`,
-    )
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new DefaultAgentError(
+        `Could not run "agy agents": the Antigravity CLI (agy) was not found on PATH. Install the Antigravity CLI and make sure "agy" is on your PATH, then retry. ${GUIDANCE}`,
+      )
+    }
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new DefaultAgentError(`Could not run "agy agents" (${detail}). ${GUIDANCE}`)
   }
   if (result.exitedDueToTimeout) {
     throw new DefaultAgentError(`"agy agents" did not finish within ${LISTING_TIMEOUT_MS} ms. ${GUIDANCE}`)
@@ -84,7 +96,7 @@ export function runAgentsCli(): AgentsListing {
  * SGR color codes. Prose such as "missing agent: titan-lead" never matches.
  */
 export function parseAgentIds(output: string): string[] {
-  const line = /^\s*(?:\x1b\[[0-9;]*m)*([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})(?:\x1b\[[0-9;]*m)*\s*$/
+  const line = new RegExp(`^\\s*(?:\\x1b\\[[0-9;]*m)*(${AGENT_ID_PATTERN})(?:\\x1b\\[[0-9;]*m)*\\s*$`)
   const ids = new Set<string>()
   for (const raw of output.split(/\r?\n/)) {
     const match = line.exec(raw)

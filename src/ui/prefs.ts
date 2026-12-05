@@ -1,6 +1,6 @@
 // User preferences that outlive a session. Stored in $XDG_CONFIG_HOME/agy-tui/prefs.json
 // (or ~/.config/agy-tui/prefs.json). A missing or broken file means defaults.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { batch, createSignal } from "solid-js"
 
@@ -72,7 +72,18 @@ export function savePrefs(change: Prefs): boolean {
     const next = { ...(file ? readPrefs(file) : stored), ...change }
     if (file) {
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, JSON.stringify(next, null, 2) + "\n")
+      // Write a sibling and rename it over the file, so a crash mid-write cannot leave
+      // broken JSON that loads as defaults and silently drops a saved opt-out.
+      const temp = `${file}.${process.pid}.tmp`
+      try {
+        writeFileSync(temp, JSON.stringify(next, null, 2) + "\n")
+        renameSync(temp, file)
+      } catch (error) {
+        try {
+          rmSync(temp, { force: true })
+        } catch {} // Report the write failure, not the cleanup.
+        throw error
+      }
     }
     stored = next
     setBillionContextSignal(prefersBili(next))

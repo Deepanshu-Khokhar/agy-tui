@@ -1,6 +1,6 @@
 // Glue between AcpClient and the store. UI calls these actions; it never talks to ACP directly.
 import { AcpClient, spawnAgy, type Transport } from "../acp/client"
-import type { McpServer, PermissionOutcome, SessionUpdate } from "../acp/types"
+import type { McpServer, PermissionOutcome, SessionSummary, SessionUpdate } from "../acp/types"
 import { batch } from "solid-js"
 import { createAppStore } from "./store"
 import { monotonicClock, turnStats, type Clock } from "./turn-stats"
@@ -54,6 +54,8 @@ export function createSession(
     },
     onExit: (code, tail) => {
       const reason = code == null ? "" : ` (code ${code})`
+      // Nothing can answer an open permission request now. Close it so the error screen is not hidden behind it.
+      state.permission?.resolve({ outcome: "cancelled" })
       setState({ status: "error", error: `ACP process exited${reason}. ${tail.trim()}`.trim() })
     },
   })
@@ -113,10 +115,14 @@ export function createSession(
     newSession: () => switchSession(),
     load: (sessionId: string) => switchSession(sessionId),
 
+    /** Saved sessions for this directory, newest first. */
     async listSessions() {
       if (!state.supportsSessionList) throw new Error("This version of agy does not support listing saved sessions.")
       const result = await client.listSessions(cwd)
-      return result.sessions.filter(summary => summary.cwd === cwd)
+      const updated = (summary: SessionSummary) => Date.parse(summary.updatedAt ?? "") || 0
+      return result.sessions
+        .filter(summary => summary.cwd === cwd)
+        .sort((a, b) => updated(b) - updated(a))
     },
 
     async send(text: string) {

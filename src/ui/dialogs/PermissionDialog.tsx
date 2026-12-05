@@ -1,11 +1,11 @@
 // Blocking permission prompt. It is mounted above every other layer and takes
 // over the keyboard until the pending ACP permission request is answered.
-import { For, Show, createSignal } from "solid-js"
+import { For, Show, createEffect, createSignal, on } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import type { PermissionOption } from "../../acp/types"
 import type { Session } from "../../state/session"
 import { mix, pulse, useFrame } from "../anim"
-import { isEnter, isEscape, isPress } from "../keys"
+import { isDown, isEnter, isEscape, isPress, isUp } from "../keys"
 import { theme } from "../theme"
 
 /** Shortcut key for an option kind; the label is agy's own option name. */
@@ -13,6 +13,7 @@ function optionView(option: PermissionOption): { key: string; label: string } {
   if (option.kind === "allow_once") return { key: "a", label: option.name }
   if (option.kind === "allow_always") return { key: "A", label: option.name }
   if (option.kind === "reject_once") return { key: "d", label: option.name }
+  if (option.kind === "reject_always") return { key: "D", label: option.name }
   return { key: "↵", label: option.name }
 }
 
@@ -42,6 +43,15 @@ export function PermissionDialog(props: { session: Session }) {
     answer(options()[index])
   }
 
+  const move = (delta: number) => {
+    const length = options().length
+    if (length === 0) return
+    setSelected(Math.max(0, Math.min(selection() + delta, length - 1)))
+  }
+
+  // Each request starts on its first option, not wherever the previous one was.
+  createEffect(on(pending, () => setSelected(0), { defer: true }))
+
   useKeyboard(key => {
     if (!isPress(key)) return
     if (!pending()) return
@@ -55,6 +65,21 @@ export function PermissionDialog(props: { session: Session }) {
       choose(selection())
       return
     }
+    if (isUp(key) || key.name === "left" || key.name === "arrowleft") {
+      key.preventDefault()
+      move(-1)
+      return
+    }
+    if (isDown(key) || key.name === "right" || key.name === "arrowright") {
+      key.preventDefault()
+      move(1)
+      return
+    }
+    if (key.name === "tab") {
+      key.preventDefault()
+      move(key.shift ? -1 : 1)
+      return
+    }
     const name = key.name.toLowerCase()
     if (name === "a") {
       key.preventDefault()
@@ -63,7 +88,7 @@ export function PermissionDialog(props: { session: Session }) {
     }
     if (name === "d") {
       key.preventDefault()
-      answerKind("reject_once")
+      answerKind(key.shift ? "reject_always" : "reject_once")
       return
     }
   })
@@ -128,6 +153,9 @@ export function PermissionDialog(props: { session: Session }) {
                     backgroundColor={active() ? theme().element : undefined}
                     border={["top", "bottom"]}
                     borderColor={active() ? theme().warning : theme().border}
+                    onMouseUp={event => {
+                      if (event.button === 0) choose(index())
+                    }}
                   >
                     <text fg={active() ? theme().text : theme().muted} wrapMode="none">
                       {`[${view.key}] `}
@@ -142,7 +170,7 @@ export function PermissionDialog(props: { session: Session }) {
           </box>
           <box height={1} flexShrink={0} />
           <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-            a allow once · A always · d deny · esc dismiss
+            ↑/↓ choose · enter · a/A/d/D quick · esc
           </text>
           </>
         </Show>

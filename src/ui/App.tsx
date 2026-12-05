@@ -22,7 +22,8 @@ import { MODE_ORDER, THOUGHT_ORDER, cycle, isCtrl, isEscape, isPress } from "./k
 import { animations, contextPanel, sessionPanel, setAnimations, setContextPanel, setSessionPanel, setSidebar, sidebar } from "./prefs"
 import { theme } from "./theme"
 
-type DialogKind = "palette" | "sessions" | "settings" | "agents" | "add-agent" | "history" | "files"
+type SelectKind = "palette" | "sessions" | "history" | "files"
+type DialogKind = SelectKind | "settings" | "agents" | "add-agent"
 
 interface DialogState {
   seq: number
@@ -33,6 +34,15 @@ interface DialogState {
   tab?: SettingsTab
 }
 
+/** Fixed copy for the dialogs drawn by SelectDialog. Empty text and partial-list footers depend on state. */
+const SELECT_COPY: Record<SelectKind, { title: string; placeholder: string; footer?: string }> = {
+  palette: { title: "Commands", placeholder: "Filter commands…" },
+  sessions: { title: "Sessions", placeholder: "Filter sessions…" },
+  history: { title: "Prompt history", placeholder: "Find a previous prompt…", footer: "enter recall to edit · esc close" },
+  files: { title: "Workspace files", placeholder: "Find a file by path…", footer: "enter insert path · esc close" },
+}
+
+const isSelectKind = (kind: DialogKind): kind is SelectKind => Object.hasOwn(SELECT_COPY, kind)
 
 const LOCAL_PREFIX = "local:"
 const AGY_PREFIX = "agy:"
@@ -80,10 +90,8 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
   const refreshSessions = () => {
     pendingSessions ??= props.session.actions.listSessions()
       .then(list => {
-        const time = (summary: SessionSummary) => Date.parse(summary.updatedAt ?? "") || 0
-        const sorted = [...list].sort((a, b) => time(b) - time(a))
-        setSessions(sorted)
-        return sorted
+        setSessions(list)
+        return list
       })
       .finally(() => { pendingSessions = undefined })
     return pendingSessions
@@ -113,6 +121,26 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
       return
     }
     renderer.destroy()
+  }
+
+  // A wedged agent never answers the cancel, so a second ctrl+c forces exit.
+  // The window is short enough that ordinary editing cannot trigger it.
+  const FORCE_QUIT_WINDOW_MS = 1500
+  let lastInterruptAt = 0
+
+  const interruptOrQuit = () => {
+    if (state().status !== "busy") {
+      lastInterruptAt = 0
+      return false
+    }
+    const now = Date.now()
+    if (now - lastInterruptAt <= FORCE_QUIT_WINDOW_MS) {
+      quit()
+      return true
+    }
+    lastInterruptAt = now
+    props.session.actions.interrupt()
+    return true
   }
 
   const clearPrompt = () => {
@@ -224,35 +252,26 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
     }
   })
 
-  const dialogTitle = (): string => {
-    switch (dialog()?.kind) {
-      case "palette":
-        return "Commands"
+  /** Title, placeholder, empty text and footer of the open select dialog, or undefined for other dialogs. */
+  const selectCopy = createMemo(() => {
+    const current = dialog()
+    if (!current || !isSelectKind(current.kind)) return undefined
+    const copy = SELECT_COPY[current.kind]
+    switch (current.kind) {
       case "sessions":
-        return "Sessions"
+        return { ...copy, empty: current.error ?? (current.sessions ? "No matching sessions" : "Loading sessions…") }
       case "history":
-        return "Prompt history"
+        return { ...copy, empty: history().length ? "No matching prompts" : "No prompts in this conversation yet" }
       case "files":
-        return "Workspace files"
+        return {
+          ...copy,
+          empty: current.error ?? (current.files ? "No matching workspace files" : "Finding workspace files…"),
+          footer: current.files?.truncated ? "Partial list · enter insert · esc close" : copy.footer,
+        }
       default:
-        return "Select"
+        return { ...copy, empty: current.error }
     }
-  }
-
-  const dialogPlaceholder = (): string => {
-    switch (dialog()?.kind) {
-      case "palette":
-        return "Filter commands…"
-      case "sessions":
-        return "Filter sessions…"
-      case "history":
-        return "Find a previous prompt…"
-      case "files":
-        return "Find a file by path…"
-      default:
-        return "Filter…"
-    }
-  }
+  })
 
   const runLocal = (name: string) => {
     setDialog(null)
@@ -375,8 +394,8 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
 
     if (isCtrl(key, "c")) {
       key.preventDefault()
-      if (state().status === "busy") props.session.actions.interrupt()
-      else if (text().length > 0) clearPrompt()
+      if (interruptOrQuit()) return
+      if (text().length > 0) clearPrompt()
       else quit()
       return
     }
@@ -538,16 +557,13 @@ export function App(props: { session: Session; agent?: string; viaBili?: boolean
         <AgentsDialog cwd={state().cwd} create={dialog()?.kind === "add-agent"} onClose={closing} />
       </Show>
 
-      <Show when={!state().permission && ["palette", "sessions", "history", "files"].includes(dialog()?.kind ?? "")}>
+      <Show when={!state().permission && selectCopy()}>
         <SelectDialog
-          title={dialogTitle()}
+          title={selectCopy()?.title ?? ""}
           items={dialogItems()}
-          placeholder={dialogPlaceholder()}
-          emptyText={dialog()?.error ?? (dialog()?.kind === "sessions" ? (dialog()?.sessions ? "No matching sessions" : "Loading sessions…")
-            : dialog()?.kind === "history" ? (history().length ? "No matching prompts" : "No prompts in this conversation yet")
-            : dialog()?.kind === "files" ? (dialog()?.files ? "No matching workspace files" : "Finding workspace files…") : undefined)}
-          footer={dialog()?.kind === "files" ? (dialog()?.files?.truncated ? "Partial list · enter insert · esc close" : "enter insert path · esc close")
-            : dialog()?.kind === "history" ? "enter recall to edit · esc close" : undefined}
+          placeholder={selectCopy()?.placeholder}
+          emptyText={selectCopy()?.empty}
+          footer={selectCopy()?.footer}
           resetKey={String(dialog()?.seq ?? "")}
           onSelect={pick}
           onClose={closing}

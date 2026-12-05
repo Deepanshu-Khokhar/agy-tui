@@ -32,10 +32,17 @@ exit 0
 
 // agy: records argv and its pid, then answers each JSON-RPC request line with a matching id until stdin EOF.
 // FAKE_AGY_MODE=stuck makes it hang after EOF, so only a signal can end it.
+// FAKE_AGY_MODE=unterminated answers the first request without a trailing newline, then exits.
 const FAKE_AGY = `#!/bin/sh
 d="$AGY_TEST_DIR"
 printf '%s\\n' "$@" > "$d/agy.argv"
 echo $$ > "$d/agy.pid"
+if [ "$FAKE_AGY_MODE" = unterminated ]; then
+  IFS= read -r line
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([0-9][0-9]*\\).*/\\1/p')
+  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}' "$id"
+  exit 0
+fi
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([0-9][0-9]*\\).*/\\1/p')
   [ -n "$id" ] && printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\\n' "$id"
@@ -127,6 +134,13 @@ test("direct spawnAgy runs `agy acp` with args and round-trips without a wrapper
   expect(read("agy.argv")).toBe("acp\n--agent\nx\n")
   expect(exists("bili.argv")).toBe(false)
   c.close()
+})
+
+test("a final reply without a trailing newline is still delivered", async () => {
+  process.env.FAKE_AGY_MODE = "unterminated"
+  const c = client(spawnAgy([], false))
+  expect(await c.initialize()).toMatchObject({ protocolVersion: 1 })
+  await c.close()
 })
 
 test("direct close kills the child without a graceful wait", async () => {

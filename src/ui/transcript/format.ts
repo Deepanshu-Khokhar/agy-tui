@@ -22,12 +22,6 @@ const PREAMBLE = [
   /^Command output:\s*$/i,
 ]
 
-/** Number of the command's exit code in agy's output preamble, when present. */
-export function preambleExitCode(output: string): number | undefined {
-  const match = /^Command exited with code (-?\d+)\.?$/m.exec(output)
-  return match ? Number(match[1]) : undefined
-}
-
 /** Command output with agy's metadata preamble and surrounding blank lines removed. */
 export function cleanCommandOutput(output: string): string {
   const lines = output.replace(/\r\n?/g, "\n").split("\n")

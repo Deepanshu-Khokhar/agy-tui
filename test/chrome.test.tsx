@@ -76,6 +76,61 @@ test("permission dialog shows its options", async () => {
   expect(frame).toContain("[d] Deny")
 })
 
+test("permission dialog arrow keys choose a later option", async () => {
+  const { fake, t } = await setup(120, 36)
+  const pending = fake.requestPermission({
+    sessionId: "fake-session",
+    toolCall: { toolCallId: "t1", title: "rm -rf build", kind: "execute" },
+    options: [
+      { optionId: "allow", name: "Allow once", kind: "allow_once" },
+      { optionId: "always", name: "Always allow", kind: "allow_always" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+      { optionId: "deny-always", name: "Never allow", kind: "reject_always" },
+    ],
+  })
+  await t.flush()
+  await t.renderOnce()
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.pressArrow("down")
+  await t.mockInput.pressEnter()
+  expect(await pending).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+})
+
+test("clicking a permission option answers it", async () => {
+  const { fake, t } = await setup(120, 36)
+  const pending = fake.requestPermission({
+    sessionId: "fake-session",
+    toolCall: { toolCallId: "t1", title: "rm -rf build", kind: "execute" },
+    options: [
+      { optionId: "allow", name: "Allow once", kind: "allow_once" },
+      { optionId: "always", name: "Always allow", kind: "allow_always" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+    ],
+  })
+  await t.flush()
+  await t.renderOnce()
+  const rows = t.captureCharFrame().split("\n")
+  const y = rows.findIndex(row => row.includes("Always allow"))
+  await t.mockMouse.click(rows[y].indexOf("Always allow") + 1, y)
+  expect(await pending).toEqual({ outcome: { outcome: "selected", optionId: "always" } })
+})
+
+test("shift+d rejects an always-allow request", async () => {
+  const { fake, t } = await setup(120, 36)
+  const pending = fake.requestPermission({
+    sessionId: "fake-session",
+    toolCall: { toolCallId: "t1", title: "rm -rf build", kind: "execute" },
+    options: [
+      { optionId: "allow", name: "Allow once", kind: "allow_once" },
+      { optionId: "deny-always", name: "Never allow", kind: "reject_always" },
+    ],
+  })
+  await t.flush()
+  await t.renderOnce()
+  await t.mockInput.pressKey("d", { shift: true })
+  expect(await pending).toEqual({ outcome: { outcome: "selected", optionId: "deny-always" } })
+})
+
 test("busy timer counts up", async () => {
   const { session, t } = await setup(100, 24)
   session.setState("status", "busy")

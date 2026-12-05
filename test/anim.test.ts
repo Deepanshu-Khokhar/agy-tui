@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gradient, mix, sample, shimmer, spinner, SPINNERS } from "../src/ui/anim"
@@ -86,6 +86,19 @@ test("prefs load, save and tolerate a broken file", () => {
 
   writeFileSync(path, "{not json")
   expect(loadPrefs(path)).toEqual({})
+})
+
+test("prefs are replaced atomically: no temp file is left, and a failed save keeps the old file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-tui-prefs-"))
+  dirs.push(dir)
+  const path = join(dir, "prefs.json")
+  loadPrefs(path)
+  expect(setBillionContext(false)).toBe(true)
+  expect(readdirSync(dir)).toEqual(["prefs.json"])
+
+  mkdirSync(`${path}.${process.pid}.tmp`) // The sibling cannot be written, so the save must fail.
+  expect(setCodebaseMemory(false)).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ billionContext: false })
 })
 
 function tempPrefsPath(): string {

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { App } from "../src/ui/App"
 import { createSession } from "../src/state/session"
 import { animations, contextPanel, loadPrefs, resetPrefs, sessionPanel, setAnimations } from "../src/ui/prefs"
-import { theme } from "../src/ui/theme"
+import { setTheme, theme } from "../src/ui/theme"
 import { fakeAgent } from "./fake-agent"
 
 const cleanups: (() => void)[] = []
@@ -63,18 +63,43 @@ test("right arrow opens Effort with Extra", async () => {
   expect(frame).toContain("maximum reasoning, slower")
 })
 
-test("selecting a model and pressing enter sends set_config_option", async () => {
-  const { fake, t } = await setup()
+test("opening Settings leaves the cursor on the current model", async () => {
+  const { fake, session, t } = await setup()
+  await session.actions.setConfig("model", "claude-opus-5-5")
+  await t.flush()
   await t.mockInput.pressKey("s", { ctrl: true })
-  await t.renderOnce()
-  // start on the current model, move down to Claude Opus 5.5
-  for (let i = 0; i < 5; i++) await t.mockInput.pressArrow("down")
   await t.renderOnce()
   await t.mockInput.pressEnter()
   await t.flush()
-  const sent = fake.sent.find(m => m.method === "session/set_config_option")
+  const sent = [...fake.sent].reverse().find(m => m.method === "session/set_config_option")
+  expect(sent?.params).toEqual({ sessionId: "fake-session", configId: "model", value: "claude-opus-5-5" })
+})
+
+test("moving down applies the highlighted model, not the first row", async () => {
+  const { fake, t } = await setup()
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.renderOnce()
+  // Six selectable rows below Gemini 4 Neon: Claude Opus 5.5.
+  for (let i = 0; i < 6; i++) await t.mockInput.pressArrow("down")
+  await t.renderOnce()
+  await t.mockInput.pressEnter()
+  await t.flush()
+  const sent = [...fake.sent].reverse().find(m => m.method === "session/set_config_option")
   expect(sent?.params.configId).toBe("model")
+  expect(sent?.params.value).toBe("claude-opus-5-5")
   expect(t.captureCharFrame()).toContain("applied")
+})
+
+test("clicking a model applies that model", async () => {
+  const { fake, t } = await setup()
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.renderOnce()
+  const rows = t.captureCharFrame().split("\n")
+  const y = rows.findIndex(row => row.includes("Claude Opus 5.5"))
+  await t.mockMouse.click(rows[y].indexOf("Claude Opus 5.5") + 1, y)
+  await t.flush()
+  const sent = [...fake.sent].reverse().find(m => m.method === "session/set_config_option")
+  expect(sent?.params.value).toBe("claude-opus-5-5")
 })
 
 test("theme tab previews on move and esc restores the original theme", async () => {
@@ -92,6 +117,30 @@ test("theme tab previews on move and esc restores the original theme", async () 
   await t.renderOnce()
   expect(theme().name).toBe(before)
   expect(theme().name).not.toBe(preview)
+})
+
+test("applying a theme survives closing Settings and is saved", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-theme-prefs-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const prefs = join(dir, "prefs.json")
+  loadPrefs(prefs)
+  const { t } = await setup()
+  const before = theme().name
+  await t.mockInput.pressKey("s", { ctrl: true })
+  await t.renderOnce()
+  await t.mockInput.pressKey("4")
+  await t.renderOnce()
+  await t.mockInput.pressArrow("down")
+  await t.renderOnce()
+  await t.mockInput.pressEnter()
+  await t.renderOnce()
+  const applied = theme().name
+  expect(applied).not.toBe(before)
+  expect(JSON.parse(readFileSync(prefs, "utf8")).theme).toBe(applied)
+  await t.mockInput.pressEscape()
+  await t.renderOnce()
+  expect(theme().name).toBe(applied)
+  setTheme(before)
 })
 
 test("interface toggle flips animations and restores cleanly", async () => {

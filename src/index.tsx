@@ -4,7 +4,7 @@ import { render } from "@opentui/solid"
 import { resolveCodebaseMemory, spawnAgy } from "./acp/client"
 import { isAgentId } from "./agents"
 import { DEFAULT_AGENT, installTitanLead, verifyDefaultAgent } from "./primary-agent"
-import { createSession } from "./state/session"
+import { createSession, type Session } from "./state/session"
 import { App } from "./ui/App"
 import { billionContext, codebaseMemory, loadPrefs, setAnimations } from "./ui/prefs"
 import { setTheme, theme, themes } from "./ui/theme"
@@ -93,13 +93,7 @@ function parseArgs(argv: string[]): CliArgs | string {
   return args
 }
 
-const sessionTime = (value: string | undefined): number => {
-  if (!value) return 0
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? 0 : time
-}
-
-async function begin(session: ReturnType<typeof createSession>, args: CliArgs) {
+async function begin(session: Session, args: CliArgs) {
   if (args.resume) {
     await session.actions.start(args.resume)
     return
@@ -109,11 +103,9 @@ async function begin(session: ReturnType<typeof createSession>, args: CliArgs) {
   if (!args.continue || session.state.status === "error") return
 
   try {
-    const sessions = await session.actions.listSessions()
+    // listSessions is scoped to this directory and sorted newest first.
     const currentId = session.state.sessionId
-    const latest = sessions
-      .filter(summary => summary.cwd === process.cwd() && summary.sessionId !== currentId)
-      .sort((a, b) => sessionTime(b.updatedAt) - sessionTime(a.updatedAt))[0]
+    const latest = (await session.actions.listSessions()).find(summary => summary.sessionId !== currentId)
     if (latest) await session.actions.load(latest.sessionId)
   } catch (error) {
     session.addNotice(error instanceof Error ? error.message : String(error), "error")

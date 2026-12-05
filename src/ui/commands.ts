@@ -29,14 +29,3 @@ export const localCommands: CommandItem[] = [
 ]
 
 export const commandLabel = (command: { name: string }): string => `/${command.name}`
-
-export const filterCommands = (commands: CommandItem[], query: string): CommandItem[] => {
-  const q = query.trim().toLowerCase()
-  if (!q) return commands
-  return commands.filter(
-    c =>
-      commandLabel(c).toLowerCase().includes(q) ||
-      c.name.toLowerCase().includes(q) ||
-      c.description.toLowerCase().includes(q),
-  )
-}

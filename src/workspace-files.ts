@@ -25,7 +25,7 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 const SKIP = new Set([
   "node_modules", "bun_modules", "vendor", "dist", "build", "out", "coverage",
   ".next", ".nuxt", ".turbo", ".cache", "target", "venv", "__pycache__",
-  "DS_Store", "Thumbs.db", "bun.lockb",
+  "Thumbs.db", "bun.lockb", // .DS_Store is already excluded as a dotfile
 ])
 
 export interface WorkspaceFileList {

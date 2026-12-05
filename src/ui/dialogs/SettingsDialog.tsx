@@ -108,8 +108,9 @@ export function SettingsDialog(props: {
   const [selected, setSelected] = createSignal(0)
   const [applied, setApplied] = createSignal("")
   const [saveError, setSaveError] = createSignal(false)
-  // Theme shown when the dialog opened, restored when it is dismissed.
-  const [restoreTheme] = createSignal(theme().name)
+  // Theme to restore when the dialog is dismissed. Applying a theme moves this
+  // baseline forward, so a later preview cannot undo a confirmed choice.
+  const [restoreTheme, setRestoreTheme] = createSignal(theme().name)
   // The underline slides from the previous tab to the active one; the clock stops when it lands.
   const [slideFrom, setSlideFrom] = createSignal(SETTINGS_TABS.indexOf(props.tab))
   const [sliding, setSliding] = createSignal(false)
@@ -189,6 +190,16 @@ export function SettingsDialog(props: {
     return length === 0 ? 0 : Math.max(0, Math.min(selected(), length - 1))
   }
   const current = () => selectable()[selection()]
+  // `selected` is an index into selectable(), so headers must never be counted.
+  // The Theme tab has no ACP option; its current value is the live theme.
+  const indexFor = (target: SettingsTab) => {
+    const value = target === "theme" ? theme().name : option(target)?.currentValue
+    const index = selectable().findIndex(row => row.value === value)
+    return index >= 0 ? index : 0
+  }
+  // The dialog is newly mounted each time it opens, and the defer: true reset
+  // below does not run on mount. Start on the current value now.
+  setSelected(indexFor(props.tab))
 
   // Reset to the requested tab, cursor on the current value, whenever reopened.
   createEffect(
@@ -196,12 +207,10 @@ export function SettingsDialog(props: {
       () => props.resetKey,
       () => {
         setTab(props.tab)
-        setSelected(0)
         setApplied("")
         setSlideFrom(SETTINGS_TABS.indexOf(props.tab))
         setSliding(false)
-        const index = rows().findIndex(r => !r.header && r.value === option(props.tab)?.currentValue)
-        if (index >= 0) setSelected(index)
+        setSelected(indexFor(props.tab))
       },
       { defer: true },
     ),
@@ -240,10 +249,8 @@ export function SettingsDialog(props: {
     setSlideStartFrame(slideFrame())
     setSliding(true)
     setTab(SETTINGS_TABS[next])
-    setSelected(0)
     setApplied("")
-    const currentRow = rows().findIndex(r => !r.header && r.value === option(SETTINGS_TABS[next])?.currentValue)
-    if (currentRow >= 0) setSelected(currentRow)
+    setSelected(indexFor(SETTINGS_TABS[next]))
   }
 
   const flash = (label: string, failed = false) => {
@@ -268,10 +275,12 @@ export function SettingsDialog(props: {
         void props.session.actions.setConfig("mode", row.key)
         flash(row.label + " applied")
         return
-      case "theme":
-        applyTheme(row.key)
-        flash(row.label + " applied")
+      case "theme": {
+        const ok = applyTheme(row.key)
+        if (ok) setRestoreTheme(row.key)
+        flash(ok ? row.label + " applied" : "Could not save theme", !ok)
         return
+      }
       case "interface":
         if (row.key === "animations") {
           setAnimations(!animations())
@@ -470,7 +479,7 @@ export function SettingsDialog(props: {
                     <box
                       id={row.key}
                       onMouseUp={event => {
-                        if (event.button !== 0 || tab() !== "interface") return
+                        if (event.button !== 0) return
                         setSelected(selectable().findIndex(r => r.key === row.key))
                         apply()
                       }}

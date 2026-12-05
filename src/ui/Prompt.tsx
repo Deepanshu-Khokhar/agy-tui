@@ -119,7 +119,9 @@ export function Prompt(props: {
             {state().items.at(-1)?.kind === "thought" ? "Thinking" : "Working"}{"  "}{elapsed()}s
           </text>
           <Show when={props.columns >= 38}>
-            <text fg={theme().muted} wrapMode="none">esc to interrupt</text>
+            <text fg={theme().muted} wrapMode="none">
+              {props.columns >= 58 ? "esc to interrupt · 2×ctrl+c quit" : "esc to interrupt"}
+            </text>
           </Show>
         </box>
       </Show>

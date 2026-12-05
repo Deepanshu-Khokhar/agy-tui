@@ -17,8 +17,10 @@ import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
 
+/** The agent id grammar without anchors, for embedding in larger patterns. */
+export const AGENT_ID_PATTERN = "[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}"
 /** Safe as a CLI argument to `agy acp --agent <id>` and as a filename stem. */
-export const AGENT_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
+export const AGENT_ID = new RegExp(`^${AGENT_ID_PATTERN}$`)
 
 export function isAgentId(value: string): boolean {
   return typeof value === "string" && AGENT_ID.test(value)
@@ -73,7 +75,8 @@ export class AgentError extends Error {
 const hasControl = (value: string): boolean => /[\u0000-\u001f\u007f]/.test(value)
 const clean = (value: unknown): string => (typeof value === "string" ? value.trim() : "")
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-const MAX_DEFINITION_BYTES = 64 * 1024
+/** Largest definition file this module reads or writes. */
+export const MAX_DEFINITION_BYTES = 64 * 1024
 
 const ROLE_TO_FLAGS: Record<AgentRole, { mainAgent: boolean; subagent: boolean }> = {
   primary: { mainAgent: true, subagent: false },

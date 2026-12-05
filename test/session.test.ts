@@ -96,6 +96,39 @@ test("session list is scoped to the working directory", async () => {
   expect(fake.sent.at(-1)).toMatchObject({ method: "session/list", params: { cwd: "/work" } })
 })
 
+test("session list is newest first; sessions without a valid time go last", async () => {
+  const s = createSession("/work", fakeAgent(undefined, {
+    sessions: [
+      { sessionId: "old", cwd: "/work", updatedAt: "2026-11-01T00:00:00Z" },
+      { sessionId: "undated", cwd: "/work" },
+      { sessionId: "new", cwd: "/work", updatedAt: "2026-12-01T00:00:00Z" },
+      { sessionId: "bad-date", cwd: "/work", updatedAt: "yesterday" },
+    ],
+  }).transport)
+  await s.actions.start()
+  const ids = (await s.actions.listSessions()).map(summary => summary.sessionId)
+  expect(ids.slice(0, 2)).toEqual(["new", "old"])
+  expect(ids.slice(2).sort()).toEqual(["bad-date", "undated"])
+})
+
+test("an agent exit cancels an open permission request so the error screen is not hidden", async () => {
+  const fake = fakeAgent()
+  let exit!: (code: number, tail: string) => void
+  const s = createSession("/work", { ...fake.transport, onClose: cb => { exit = cb } })
+  await s.actions.start()
+  const answer = fake.requestPermission({
+    sessionId: "fake-session",
+    toolCall: { toolCallId: "t1", title: "rm -rf build", kind: "execute" },
+    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
+  })
+  await Bun.sleep(5)
+  expect(s.state.permission).not.toBeNull()
+  exit(1, "agent crashed")
+  expect(s.state.permission).toBeNull()
+  expect(s.state.status).toBe("error")
+  expect(await answer).toEqual({ outcome: { outcome: "cancelled" } })
+})
+
 test("no session list request is sent without the advertised capability", async () => {
   const fake = fakeAgent(undefined, { noSessionList: true })
   const s = createSession("/work", fake.transport)

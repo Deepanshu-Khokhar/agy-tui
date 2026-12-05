@@ -26,16 +26,6 @@ export function modelFamily(value: string): ModelFamily {
   return "other"
 }
 
-/**
- * Effort as a level: index of the current thought_level among its options
- * (0 = lowest) and the number of levels. Returns {level: -1} when unknown.
- */
-export function effortLevel(state: AppState): { level: number; count: number } {
-  const option = configOption(state, "thought_level")
-  if (!option) return { level: -1, count: 0 }
-  return { level: option.options.findIndex(o => o.value === option.currentValue), count: option.options.length }
-}
-
 /** A meter such as "▰▰▰▱" for level 2 of 4 (0-based level). */
 export function effortMeter(level: number, count: number, on = "▰", off = "▱"): string {
   if (count <= 0) return ""
