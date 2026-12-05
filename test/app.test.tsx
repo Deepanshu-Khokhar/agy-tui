@@ -40,9 +40,29 @@ async function setup(options: { isolatedHome?: boolean; noSessionList?: boolean 
   return { fake, session, t }
 }
 
+/** The native renderer briefly refuses a buffer lease while a frame is being output. */
+async function captureFrame(t: Awaited<ReturnType<typeof setup>>["t"]): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return t.captureCharFrame()
+    } catch (error) {
+      const busy = error instanceof Error && error.message.includes("OutputBusy")
+      if (!busy || attempt >= 100) throw error
+      await Bun.sleep(5)
+    }
+  }
+}
+
 async function clickText(t: Awaited<ReturnType<typeof setup>>["t"], text: string) {
-  await t.waitFor(() => t.captureCharFrame().includes(text))
-  const rows = t.captureCharFrame().split("\n")
+  await t.waitFor(() => {
+    try {
+      return t.captureCharFrame().includes(text)
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("OutputBusy")) return false
+      throw error
+    }
+  })
+  const rows = (await captureFrame(t)).split("\n")
   const y = rows.findIndex(row => row.includes(text))
   await t.mockMouse.click(rows[y].indexOf(text) + 1, y)
 }
